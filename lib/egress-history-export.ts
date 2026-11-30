@@ -26,7 +26,15 @@ export function egressExportCell(row: EgressExportRow, column: string): string |
     const quantity = Number(row.cant);
     return row.cant.trim() !== "" && Number.isFinite(quantity) ? quantity : row.cant;
   }
-  return row.raw[column] ?? "";
+  return decimalNumber(row.raw[column] ?? "");
+}
+
+// Importes guardados con punto decimal ("64590.889", como vienen de los archivos que se suben): van como número.
+// Como texto, Excel en español toma el punto como separador de miles (64.590.889) o los deja como texto.
+// Los enteros quedan como texto para no perder ceros a la izquierda (códigos, CP, teléfonos).
+function decimalNumber(value: string): string | number {
+  const trimmed = value.trim();
+  return /^-?\d+\.\d+$/.test(trimmed) ? Number(trimmed) : value;
 }
 
 export function egressExportSheet(rows: EgressExportRow[], columns: { key: string; label: string }[]) {

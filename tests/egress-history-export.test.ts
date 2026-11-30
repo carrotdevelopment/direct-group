@@ -31,6 +31,13 @@ describe("exportación del historial de egresos", () => {
     expect(egressExportSheet([{ ...row, cant: "" }], columns)[1]).toEqual([""]);
   });
 
+  it("los importes con punto decimal salen como número; los enteros quedan como texto", () => {
+    const columns = [{ key: "Amount", label: "Amount" }, { key: "CP", label: "CP" }];
+    const amex = { ...row, raw: { ...row.raw, Amount: "64590.889", CP: "01702" } };
+    expect(egressExportSheet([amex], columns)[1]).toEqual([64590.889, "01702"]);
+    expect(egressExportSheet([{ ...row, raw: { ...row.raw, Amount: "921594.08" } }], columns)[1]).toEqual([921594.08, ""]);
+  });
+
   it("arma el nombre del archivo con el cliente y las fechas", () => {
     expect(egressExportFileName("Banco Macro / DG", "2026-10-01", "2026-10-31")).toBe("egresos-Banco-Macro-DG-2026-10-01-a-2026-10-31.xlsx");
   });
