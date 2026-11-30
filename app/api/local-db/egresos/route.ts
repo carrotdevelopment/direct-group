@@ -71,7 +71,7 @@ export async function GET(request: Request) {
     clients: Object.keys(egressSchemas).filter((name) => inClientScope(scope, name)),
     summary: filterByClientScope(scope, await getGenericEgressSummary(), (item) => item.client),
     // Quien ve solo algunos clientes no recibe filas sin elegir uno: serían las de todos.
-    rows: scope !== null && !isClient(client) ? [] : withUserNames(await readGenericEgressRows({ client: isClient(client) ? client : undefined, from, to, by, limit, ids })),
+    rows: scope !== null && !isClient(client) ? [] : await withUserNames(await readGenericEgressRows({ client: isClient(client) ? client : undefined, from, to, by, limit, ids })),
     searchFull: !!ids && ids.length >= EGRESS_SEARCH_LIMIT,
     batches: isClient(client) ? await readEgressBatches(client) : [], source: "postgresql",
   });
