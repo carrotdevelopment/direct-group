@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRightLeft, Check, ChevronDown, ChevronLeft, ChevronRight, Columns3, Download, Layers, Pencil, Plus, Search, Settings, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/domain/page-header";
-import { EgressBulkDeactivate, type EgressBatchOption } from "@/components/domain/egress-bulk-deactivate";
+import { EgressBulkDeactivate, batchOptionLabel, type EgressBatchOption } from "@/components/domain/egress-bulk-deactivate";
 import { EGRESS_EXPORT_MAX_ROWS, displayDecimal, egressExportFileName, egressExportSheet } from "@/lib/egress-history-export";
 import { locateEgressData, repairMojibake, slashDate } from "@/lib/egress-file-layout";
 import { CredicoopTxtError, credicoopTxtRows, decodeTxt, isTxtFile } from "@/lib/credicoop-txt";
@@ -1025,8 +1025,10 @@ type FlatRow = {
   fecha: string; codigo: string; desc: string; cant: string; raw: Fila;
 };
 
-function FlatHistoryTable({ lotes, configs, cliente, onDeleteRows, onUpdateRow, onRangeChange, onSearchChange, onProductChanged }: {
+function FlatHistoryTable({ lotes, configs, cliente, batch, batchLabel, onClearBatch, onDeleteRows, onUpdateRow, onRangeChange, onSearchChange, onProductChanged }: {
   lotes: Lote[]; configs: ClienteConfig[]; cliente: string;
+  // Subida elegida arriba (en Inactivar): el historial muestra solo sus egresos.
+  batch: string; batchLabel: string; onClearBatch: () => void;
   onDeleteRows: (targets: { loteId: string; rowIdx: number }[]) => void;
   onUpdateRow: (loteId: string, rowIdx: number, fila: Fila) => void;
   onRangeChange: (from: string, to: string, by: "operacion" | "carga") => void;
@@ -1174,7 +1176,7 @@ function FlatHistoryTable({ lotes, configs, cliente, onDeleteRows, onUpdateRow, 
       .filter((r) => {
         if (tipoFilter.size > 0 && !tipoFilter.has(r.tipo)) return false;
         // Por fecha de carga ya filtra el servidor; con una búsqueda se busca en todas las fechas.
-        const byDate = dateBy === "operacion" && q.length < 3;
+        const byDate = dateBy === "operacion" && !batch && q.length < 3;
         if (byDate && desde && r.fecha && r.fecha < desde) return false;
         if (byDate && hasta && r.fecha && r.fecha > hasta) return false;
         if (q && ![r.fecha, r.codigo, r.desc, r.cant, ...Object.values(r.raw)].some((v) => v.toLowerCase().includes(q))) return false;
@@ -1196,7 +1198,7 @@ function FlatHistoryTable({ lotes, configs, cliente, onDeleteRows, onUpdateRow, 
         }
         return sortDir === "asc" ? cmp : -cmp;
       });
-  }, [tipoFilter, desde, hasta, dateBy, search, sortCol, sortDir, dateParts]);
+  }, [tipoFilter, desde, hasta, dateBy, batch, search, sortCol, sortDir, dateParts]);
 
   const filtered = useMemo(() => (hasFilter ? applyFilters(allFlat) : []), [hasFilter, applyFilters, allFlat]);
   // Se dibujan de a EGRESS_PAGE filas: con miles de filas juntas la página se ponía lenta.
@@ -1212,6 +1214,7 @@ function FlatHistoryTable({ lotes, configs, cliente, onDeleteRows, onUpdateRow, 
     setExportError("");
     try {
       const query = new URLSearchParams({ client: cliente, from: rangeFrom, to: rangeTo, by: dateBy, limit: String(EGRESS_EXPORT_MAX_ROWS), export: "1" });
+      if (batch) query.set("batch", batch);
       if (search.trim().length >= 3) query.set("q", search.trim());
       const response = await fetch(`/api/local-db/egresos?${query}`);
       const data = (await response.json()) as { rows?: Record<string, unknown>[]; message?: string };
@@ -1345,8 +1348,15 @@ function FlatHistoryTable({ lotes, configs, cliente, onDeleteRows, onUpdateRow, 
             <option value="month">Este mes</option><option value="lastMonth">Mes anterior</option>
           </select>
         </label>
+        {batch && (
+          <div className="flex h-9 items-center gap-1.5 rounded-lg border border-[#0b5bbb] bg-[#edf4fc] px-2 text-xs font-bold text-[#0b5bbb]" title="Elegida arriba, en Inactivar archivo o rango de fechas">
+            Subida: {batchLabel}
+            <button type="button" onClick={onClearBatch} aria-label="Quitar filtro de subida" title="Quitar"
+              className="grid h-5 w-5 place-items-center rounded hover:bg-white"><X size={12} /></button>
+          </div>
+        )}
         {/* Date range */}
-        <div className={`flex items-center gap-2 ${cargadoEl ? "opacity-40" : ""}`} title={cargadoEl ? "Con un día de carga elegido no se usan estas fechas" : undefined}>
+        <div className={`flex items-center gap-2 ${cargadoEl || batch ? "opacity-40" : ""}`} title={cargadoEl || batch ? "Con una subida o un día de carga elegido no se usan estas fechas" : undefined}>
           <label className={`${L} flex items-center gap-1.5`}>
             Desde
             <input type="date" value={desde} onChange={(e) => setDesde(e.target.value)}
@@ -1617,6 +1627,8 @@ export function EgressWorkspace() {
     setHistoryRange(current => current.from === from && current.to === to && current.by === by ? current : { from, to, by });
   }, []);
   const [historySearch, setHistorySearch] = useState("");
+  // Subida elegida en Inactivar: filtra el historial (vale solo para el cliente en que se eligió).
+  const [historyBatch, setHistoryBatch] = useState({ client: "", id: "" });
   const [configs, setConfigs] = useState<ClienteConfig[]>(INITIAL_CONFIGS);
   const [lotes,   setLotes]   = useState<Lote[]>([]);
   const [cliente, setCliente] = useState(INITIAL_CONFIGS[0].nombre);
@@ -1643,10 +1655,12 @@ export function EgressWorkspace() {
 
   const cfg          = configs.find((c) => c.nombre === cliente) ?? configs[0];
   const clienteLotes = lotes.filter((l) => l.cliente === cliente);
+  const activeBatch = historyBatch.client === cliente ? historyBatch.id : "";
 
   const loadEgresses = useCallback(async (selectedClient: string) => {
     const loadId = ++latestLoad.current;
     const query = new URLSearchParams({ client: selectedClient, limit: "5000", ...historyRange });
+    if (historyBatch.client === selectedClient && historyBatch.id) query.set("batch", historyBatch.id);
     if (historySearch) query.set("q", historySearch);
     const response = await fetch(`/api/local-db/egresos?${query}`);
     const data = (await response.json()) as {
@@ -1672,7 +1686,7 @@ export function EgressWorkspace() {
         ? `${excelLotes.length.toLocaleString()} egresos recientes cargados de ${totalRows.toLocaleString()} filas en PostgreSQL.`
         : `${excelLotes.length.toLocaleString()} egresos de ${selectedClient} cargados.`,
     );
-  }, [historyRange, historySearch]);
+  }, [historyRange, historySearch, historyBatch]);
 
   useEffect(() => {
     if (!clientScope.loaded || !cliente) return;
@@ -1931,9 +1945,12 @@ export function EgressWorkspace() {
       {view === "ops"   && <CargaOtrasOp cliente={cliente} cfg={cfg} validCodes={new Set(validCodesByClient[cliente] ?? [])} productByCode={productByCodeByClient[cliente] ?? {}} onSave={addLote} onCancel={() => setView("list")} />}
       {view === "canje" && <CargaCanjeForm config={cfg} codesByClient={validCodesByClient} onSave={addLote} onCancel={() => setView("list")} />}
 
-      <EgressBulkDeactivate key={cliente} client={cliente} batches={batches} onComplete={() => loadEgresses(cliente)} />
+      <EgressBulkDeactivate key={cliente} client={cliente} batches={batches} onComplete={() => loadEgresses(cliente)}
+        onBatchSelect={(id) => setHistoryBatch({ client: cliente, id })} />
       <FlatHistoryTable
         lotes={clienteLotes} configs={configs} cliente={cliente}
+        batch={activeBatch} batchLabel={batchOptionLabel(batches.find((b) => b.id === activeBatch))}
+        onClearBatch={() => setHistoryBatch({ client: "", id: "" })}
         onDeleteRows={deleteRows} onUpdateRow={updateRow}
         onRangeChange={onRangeChange}
         onSearchChange={onSearchChange}

@@ -452,9 +452,16 @@ function number(value: { toString(): string } | number | null | undefined) {
   return value == null ? 0 : Number(value.toString());
 }
 
-type EgressRange = { client?: EgressClient; from?: string; to?: string; by?: EgressDateBy };
+// batchId: solo los egresos de una subida (archivo o carga desde la plataforma), sin mirar fechas.
+type EgressRange = { client?: EgressClient; from?: string; to?: string; by?: EgressDateBy; batchId?: string };
 
 function egressRowsWhere(options: EgressRange): Prisma.EgressWhereInput {
+  if (options.batchId) {
+    return {
+      client: options.client ? { equals: options.client, mode: "insensitive" } : undefined,
+      deletedAt: null, rawRow: { batchId: BigInt(options.batchId) },
+    };
+  }
   return {
     client: options.client ? { equals: options.client, mode: "insensitive" } : undefined,
     deletedAt: null,

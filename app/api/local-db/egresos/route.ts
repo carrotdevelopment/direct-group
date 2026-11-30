@@ -46,6 +46,9 @@ export async function GET(request: Request) {
   // by=carga: las fechas son las de carga en la plataforma, no las del egreso.
   const by = url.searchParams.get("by") || undefined;
   if (!validDateBy(by)) return bad("Tipo de fecha inválido.");
+  // batch: solo los egresos de una subida.
+  const batchId = url.searchParams.get("batch") || undefined;
+  if (batchId && !/^\d{1,18}$/.test(batchId)) return bad("Subida inválida.");
   if (url.searchParams.get("preview") === "1") {
     const scope = { batchId: url.searchParams.get("batchId") || undefined, from, to, by };
     if (!isClient(client) || !validateEgressScope(scope)) return bad("Elegí una subida o un rango de fechas completo.");
@@ -62,7 +65,7 @@ export async function GET(request: Request) {
   if (isExport) {
     if (!isClient(client)) return bad("Elegí un cliente para exportar.");
     if (ids && ids.length >= EGRESS_SEARCH_LIMIT) return bad(`La búsqueda tiene más de ${EGRESS_SEARCH_LIMIT} egresos: acotala o acotá las fechas para exportar.`, 413);
-    const rows = ids ? ids.length : await countGenericEgressRows({ client, from, to, by });
+    const rows = ids ? ids.length : await countGenericEgressRows({ client, from, to, by, batchId });
     if (rows > EGRESS_EXPORT_MAX_ROWS) return bad(egressExportTooLargeMessage(rows), 413);
   }
   const maxRows = isExport ? EGRESS_EXPORT_MAX_ROWS : 5000;
@@ -71,7 +74,7 @@ export async function GET(request: Request) {
     clients: Object.keys(egressSchemas).filter((name) => inClientScope(scope, name)),
     summary: filterByClientScope(scope, await getGenericEgressSummary(), (item) => item.client),
     // Quien ve solo algunos clientes no recibe filas sin elegir uno: serían las de todos.
-    rows: scope !== null && !isClient(client) ? [] : await withUserNames(await readGenericEgressRows({ client: isClient(client) ? client : undefined, from, to, by, limit, ids })),
+    rows: scope !== null && !isClient(client) ? [] : await withUserNames(await readGenericEgressRows({ client: isClient(client) ? client : undefined, from, to, by, batchId, limit, ids })),
     searchFull: !!ids && ids.length >= EGRESS_SEARCH_LIMIT,
     batches: isClient(client) ? await readEgressBatches(client) : [], source: "postgresql",
   });
