@@ -1220,7 +1220,13 @@ function FlatHistoryTable({ lotes, configs, cliente, onDeleteRows, onUpdateRow, 
       );
       const XLSX = await import("xlsx");
       const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(sheetData), "Egresos");
+      const sheet = XLSX.utils.aoa_to_sheet(sheetData);
+      // Importes con decimales (Amount de Amex, por ejemplo): con separador de miles y hasta 4 decimales, como en
+      // la pantalla. Excel en español los muestra 64.590,889.
+      for (const [address, cell] of Object.entries(sheet)) {
+        if (!address.startsWith("!") && cell.t === "n" && !Number.isInteger(cell.v)) cell.z = "#,##0.####";
+      }
+      XLSX.utils.book_append_sheet(workbook, sheet, "Egresos");
       const buffer = XLSX.write(workbook, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
       const url = URL.createObjectURL(new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
       const anchor = document.createElement("a");
