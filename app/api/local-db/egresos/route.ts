@@ -55,9 +55,10 @@ export async function GET(request: Request) {
   // La pantalla trae hasta 5.000 filas; la exportación trae todas las del rango, con un tope que se
   // controla antes de leerlas: cargar un rango enorme en memoria tiraría la app para todos.
   const isExport = url.searchParams.get("export") === "1";
-  // Con una búsqueda se revisa todo el historial del cliente, no solo lo que muestra la pantalla.
+  // Con una búsqueda se revisa todo el historial del cliente, en todas las fechas: un canje puede haber quedado
+  // con la fecha del período (por ejemplo el 1 del mes) y no con la del canje.
   const search = (url.searchParams.get("q") || "").trim().slice(0, 100);
-  const ids = search.length >= 3 && isClient(client) ? await searchEgressIds(client, search, from, to, by) : undefined;
+  const ids = search.length >= 3 && isClient(client) ? await searchEgressIds(client, search) : undefined;
   if (isExport) {
     if (!isClient(client)) return bad("Elegí un cliente para exportar.");
     if (ids && ids.length >= EGRESS_SEARCH_LIMIT) return bad(`La búsqueda tiene más de ${EGRESS_SEARCH_LIMIT} egresos: acotala o acotá las fechas para exportar.`, 413);

@@ -1165,9 +1165,10 @@ function FlatHistoryTable({ lotes, configs, cliente, onDeleteRows, onUpdateRow, 
     return source
       .filter((r) => {
         if (tipoFilter.size > 0 && !tipoFilter.has(r.tipo)) return false;
-        // Por fecha de carga ya filtra el servidor.
-        if (dateBy === "operacion" && desde && r.fecha && r.fecha < desde) return false;
-        if (dateBy === "operacion" && hasta && r.fecha && r.fecha > hasta) return false;
+        // Por fecha de carga ya filtra el servidor; con una búsqueda se busca en todas las fechas.
+        const byDate = dateBy === "operacion" && q.length < 3;
+        if (byDate && desde && r.fecha && r.fecha < desde) return false;
+        if (byDate && hasta && r.fecha && r.fecha > hasta) return false;
         if (q && ![r.fecha, r.codigo, r.desc, r.cant, ...Object.values(r.raw)].some((v) => v.toLowerCase().includes(q))) return false;
         return true;
       })
@@ -1357,7 +1358,7 @@ function FlatHistoryTable({ lotes, configs, cliente, onDeleteRows, onUpdateRow, 
 
         {/* Free-text search */}
         <input value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Buscar egresos"
-          placeholder="Buscar en todo el historial: código, certificado, pedido, nombre…"
+          placeholder="Buscar en todo el historial y todas las fechas: código, certificado, pedido, nombre…"
           className="h-9 min-w-[220px] flex-1 rounded-lg border border-[#dbe4ef] bg-white px-3 text-xs outline-none focus:border-[#0b5bbb]" />
 
         <div className="ml-auto text-[11px] text-[#5a6a82]">
