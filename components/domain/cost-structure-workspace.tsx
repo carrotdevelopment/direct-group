@@ -2,17 +2,20 @@
 
 import { costRowChanged, displayedPvcPeriod } from "@/lib/cost-structure-rows";
 import { calculate, channelRates, costChannelOrDefault, costChannels, isAmexClient, plusPercentage, keepMarginPvc, selectRateConfig, rowPriceRates, type RateBase } from "@/lib/cost-structure-calculation";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import {
   AlertTriangle,
   Calculator,
   ChevronDown,
   ChevronUp,
+  Columns3,
   Download,
   Save,
   Search,
 } from "lucide-react";
 import { ColumnFormula } from "@/components/domain/column-formula";
+import { ColPicker } from "@/components/domain/column-picker";
+import { useOutsideClick } from "@/lib/use-outside-click";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/domain/page-header";
 import { createClientPricePdf, type ClientPriceExportRow } from "@/lib/client-price-pdf";
@@ -96,6 +99,42 @@ type SortKey =
   | "costDgUpdatedAt" | "pvcUpdatedAt" | "profitAmt" | "profitPct" | "ppNoVat"
   | keyof typeof TEXT_SORT_KEYS | keyof typeof NUMBER_SORT_KEYS;
 
+// Columnas que cada usuario elige y ordena (Cód., Cód.Único, Producto y el botón de detalle quedan fijos).
+// Las "+ %" son solo de Amex.
+const COST_COLUMN_KEYS = [
+  "supplier", "category", "costDate", "costDg", "ppNoVat", "publicPrice", "ppAmex",
+  "pvcAntDate", "freightAnt", "pvcNoVatAnt", "pvcWithVatAnt",
+  "pvcDate", "freight", "pvcNoVat", "pvcWithVat", "pvcAmex", "profitAmt", "profitPct", "stock",
+] as const;
+type CostColumn = (typeof COST_COLUMN_KEYS)[number];
+const COST_COLUMNS: Record<CostColumn, { label: string; width: number; amex?: boolean }> = {
+  supplier: { label: "Proveedor", width: 80 },
+  category: { label: "Categoría", width: 80 },
+  costDate: { label: "Fecha costo", width: 56 },
+  costDg: { label: "Costo DG s/IVA", width: 80 },
+  ppNoVat: { label: "PP s/IVA", width: 72 },
+  publicPrice: { label: "PP c/IVA", width: 72 },
+  ppAmex: { label: "PP c/IVA + %", width: 80, amex: true },
+  pvcAntDate: { label: "Fecha PVC ant", width: 56 },
+  freightAnt: { label: "Flete ant", width: 64 },
+  pvcNoVatAnt: { label: "PVC s/IVA ant", width: 80 },
+  pvcWithVatAnt: { label: "PVC c/IVA ant", width: 80 },
+  pvcDate: { label: "Fecha PVC", width: 56 },
+  freight: { label: "Flete s/IVA", width: 64 },
+  pvcNoVat: { label: "PVC s/IVA", width: 80 },
+  pvcWithVat: { label: "PVC c/IVA", width: 80 },
+  pvcAmex: { label: "PVC s/IVA + %", width: 80, amex: true },
+  profitAmt: { label: "Utilidad $", width: 64 },
+  profitPct: { label: "Util. %", width: 48 },
+  stock: { label: "Stock", width: 40 },
+};
+// Checkbox, Cód., Cód.Único, Producto y botón de detalle.
+const FIXED_COLUMNS_WIDTH = 36 + 64 + 76 + 240 + 32;
+const COST_COLUMNS_STORAGE = "dg:estructura:cols";
+const COST_COLUMNS_VIEW = "estructura";
+const cleanCostColumns = (list: unknown) =>
+  Array.isArray(list) ? list.filter((key): key is CostColumn => typeof key === "string" && (COST_COLUMN_KEYS as readonly string[]).includes(key)) : [];
+
 const now = new Date();
 const currentMonth = now.getMonth() + 1;
 const currentYear = now.getFullYear();
@@ -172,7 +211,91 @@ export function CostStructureWorkspace() {
   const [originalAmexPct, setOriginalAmexPct] = useState(0);
   const isAmex = isAmexClient(client);
   const amexPctChanged = isAmex && Math.abs(amexPct - originalAmexPct) > 0.0001;
-  const columnCount = isAmex ? 24 : 22;
+
+  // Columnas elegidas: orden guardado para el usuario (en la base y, de respaldo, en este navegador). Las de Amex
+  // quedan en la lista pero solo se ven con Amex.
+  const [columnOrder, setColumnOrder] = useState<CostColumn[]>([...COST_COLUMN_KEYS]);
+  const [colPickerOpen, setColPickerOpen] = useState(false);
+  const [colSaveState, setColSaveState] = useState<"" | "saving" | "saved" | "error">("");
+  const closeColPicker = useCallback(() => setColPickerOpen(false), []);
+  const colPickerRef = useOutsideClick<HTMLDivElement>(closeColPicker, colPickerOpen);
+  const columnsDirty = useRef(false);
+  const draggedColumn = useRef<string | null>(null);
+  const availableColumns = useMemo(() => COST_COLUMN_KEYS.filter((key) => isAmex || !COST_COLUMNS[key].amex), [isAmex]);
+  const columns = columnOrder.filter((key) => availableColumns.includes(key));
+  const columnCount = 5 + columns.length;
+  const tableWidth = FIXED_COLUMNS_WIDTH + columns.reduce((sum, key) => sum + COST_COLUMNS[key].width, 0);
+
+  useEffect(() => {
+    try {
+      const saved = cleanCostColumns(JSON.parse(localStorage.getItem(COST_COLUMNS_STORAGE) ?? "null"));
+      // Restore the column layout saved in this browser.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      if (saved.length) setColumnOrder(saved);
+    } catch {}
+    // Lo guardado para el usuario manda sobre lo de este navegador.
+    fetch(`/api/columnas?view=${COST_COLUMNS_VIEW}`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: { columns?: unknown } | null) => {
+        const saved = cleanCostColumns(data?.columns);
+        if (saved.length) setColumnOrder(saved);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  async function saveColumns(list: string[] = columnOrder) {
+    setColSaveState("saving");
+    try {
+      const response = await fetch("/api/columnas", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ view: COST_COLUMNS_VIEW, columns: list }),
+      });
+      setColSaveState(response.ok ? "saved" : "error");
+    } catch {
+      setColSaveState("error");
+    }
+  }
+
+  useEffect(() => {
+    try { localStorage.setItem(COST_COLUMNS_STORAGE, JSON.stringify(columnOrder)); } catch {}
+    if (!columnsDirty.current) return;
+    columnsDirty.current = false;
+    const timer = setTimeout(() => void saveColumns(columnOrder), 1000);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- saveColumns recibe todo por parámetro.
+  }, [columnOrder]);
+
+  function changeColumns(update: (current: CostColumn[]) => CostColumn[]) {
+    columnsDirty.current = true;
+    setColumnOrder(update);
+  }
+  const addColumn = (key: string) => changeColumns((current) => [...current.filter((item) => item !== key), key as CostColumn]);
+  const removeColumn = (key: string) => changeColumns((current) => current.filter((item) => item !== key));
+  function moveColumnTo(key: string, target: string) {
+    if (key === target) return;
+    changeColumns((current) => {
+      const from = current.indexOf(key as CostColumn);
+      const to = current.indexOf(target as CostColumn);
+      if (from < 0 || to < 0) return current;
+      const next = [...current];
+      next.splice(from, 1);
+      next.splice(to, 0, key as CostColumn);
+      return next;
+    });
+  }
+  // Con las flechas se mueve un lugar entre las que se ven (salteando las de Amex si no es Amex).
+  function moveColumn(key: string, direction: -1 | 1) {
+    const target = columns[columns.indexOf(key as CostColumn) + direction];
+    if (target) moveColumnTo(key, target);
+  }
+  // Arrastrar el encabezado de una columna y soltarlo sobre otra.
+  const dragProps = (key: CostColumn) => ({
+    draggable: true,
+    onDragStart: () => { draggedColumn.current = key; },
+    onDragOver: (e: DragEvent) => e.preventDefault(),
+    onDrop: (e: DragEvent) => { e.preventDefault(); if (draggedColumn.current) moveColumnTo(draggedColumn.current, key); draggedColumn.current = null; },
+  });
 
   const [inactiveStockOpen, setInactiveStockOpen] = useState(true);
   const [inactiveOpen, setInactiveOpen] = useState(false);
@@ -483,7 +606,7 @@ export function CostStructureWorkspace() {
     URL.revokeObjectURL(url);
   }
 
-  // Excel: todas las columnas de la tabla, de las filas tildadas (o de todas las filas filtradas si no hay ninguna tildada).
+  // Excel: las columnas que se ven en la tabla, de las filas tildadas (o de todas las filas filtradas si no hay ninguna tildada).
   function excelRows() {
     const segments = ["active", "inactive_with_stock", "inactive"] as const;
     const base = filteredRows.some((row) => selectedIds.has(row.id))
@@ -500,51 +623,56 @@ export function CostStructureWorkspace() {
     const validity = `${String(saveMonth).padStart(2, "0")}/${saveYear}`;
     const segmentLabel = { active: "Activo", inactive_with_stock: "Inactivo con stock", inactive: "Inactivo" } as const;
     const moneyFormat = '"$" #,##0.00';
-    const columns: Array<{ header: string; width: number; format?: string; value: (row: CostRow, calc: ReturnType<typeof calculate>) => string | number }> = [
+    const allColumns: Array<{ key?: CostColumn; header: string; width: number; format?: string; value: (row: CostRow, calc: ReturnType<typeof calculate>) => string | number }> = [
       { header: "Estado", width: 18, value: (row) => segmentLabel[row.segment] },
       { header: "Cód.", width: 12, value: (row) => row.clientCode },
       { header: "Cód.Único", width: 14, value: (row) => row.uniqueCode },
       { header: "Producto", width: 48, value: (row) => row.product },
-      { header: "Proveedor", width: 22, value: (row) => row.supplier },
-      { header: "Categoría", width: 22, value: (row) => row.category },
-      { header: "Fecha costo", width: 12, value: (row) => row.costDgUpdatedAt ? displayPeriod(row.costDgUpdatedAt) : "" },
-      { header: "Costo DG s/IVA", width: 15, format: moneyFormat, value: (row) => row.costDgNoVat },
-      { header: "PP s/IVA", width: 14, format: moneyFormat, value: (_row, calc) => calc.ppNoVat },
-      { header: "PP c/IVA", width: 14, format: moneyFormat, value: (row) => row.publicPrice },
-      ...(isAmex ? [{ header: `PP c/IVA + ${amexPct}%`, width: 16, format: moneyFormat, value: (row: CostRow) => plusPercentage(row.publicPrice, amexPct) }] : []),
-      { header: "Fecha PVC ant", width: 13, value: (row) => row.previousAdjustment ? displayPeriod(row.previousAdjustment.period) : "" },
-      { header: "Flete ant", width: 13, format: moneyFormat, value: (row) => row.previousAdjustment ? row.previousAdjustment.freightNoVat : "" },
-      { header: "PVC s/IVA ant", width: 15, format: moneyFormat, value: (row) => row.previousAdjustment ? row.previousAdjustment.pvcNoVat : "" },
-      { header: "PVC c/IVA ant", width: 15, format: moneyFormat, value: (row) => row.previousAdjustment ? row.previousAdjustment.pvcWithVat : "" },
-      { header: "Fecha PVC", width: 11, value: (row) => displayPeriod(displayedPvcPeriod(row, origMap.get(row.id), period)).replace("—", "") },
-      { header: "Flete s/IVA", width: 13, format: moneyFormat, value: (row) => row.freightNoVat },
-      { header: "PVC s/IVA", width: 14, format: moneyFormat, value: (row) => row.pvcNoVat },
-      { header: "PVC c/IVA", width: 14, format: moneyFormat, value: (row) => row.pvcWithVat },
-      ...(isAmex ? [{ header: `PVC s/IVA + ${amexPct}%`, width: 16, format: moneyFormat, value: (row: CostRow) => plusPercentage(row.pvcNoVat, amexPct) }] : []),
-      { header: "Utilidad $", width: 14, format: moneyFormat, value: (_row, calc) => round2(calc.profit) },
-      { header: "Util. %", width: 10, format: "0.00%", value: (_row, calc) => round2(calc.profitPct) / 100 },
-      { header: "Stock", width: 8, value: (row) => row.stock },
+      { key: "supplier", header: "Proveedor", width: 22, value: (row) => row.supplier },
+      { key: "category", header: "Categoría", width: 22, value: (row) => row.category },
+      { key: "costDate", header: "Fecha costo", width: 12, value: (row) => row.costDgUpdatedAt ? displayPeriod(row.costDgUpdatedAt) : "" },
+      { key: "costDg", header: "Costo DG s/IVA", width: 15, format: moneyFormat, value: (row) => row.costDgNoVat },
+      { key: "ppNoVat", header: "PP s/IVA", width: 14, format: moneyFormat, value: (_row, calc) => calc.ppNoVat },
+      { key: "publicPrice", header: "PP c/IVA", width: 14, format: moneyFormat, value: (row) => row.publicPrice },
+      ...(isAmex ? [{ key: "ppAmex", header: `PP c/IVA + ${amexPct}%`, width: 16, format: moneyFormat, value: (row: CostRow) => plusPercentage(row.publicPrice, amexPct) }] : []),
+      { key: "pvcAntDate", header: "Fecha PVC ant", width: 13, value: (row) => row.previousAdjustment ? displayPeriod(row.previousAdjustment.period) : "" },
+      { key: "freightAnt", header: "Flete ant", width: 13, format: moneyFormat, value: (row) => row.previousAdjustment ? row.previousAdjustment.freightNoVat : "" },
+      { key: "pvcNoVatAnt", header: "PVC s/IVA ant", width: 15, format: moneyFormat, value: (row) => row.previousAdjustment ? row.previousAdjustment.pvcNoVat : "" },
+      { key: "pvcWithVatAnt", header: "PVC c/IVA ant", width: 15, format: moneyFormat, value: (row) => row.previousAdjustment ? row.previousAdjustment.pvcWithVat : "" },
+      { key: "pvcDate", header: "Fecha PVC", width: 11, value: (row) => displayPeriod(displayedPvcPeriod(row, origMap.get(row.id), period)).replace("—", "") },
+      { key: "freight", header: "Flete s/IVA", width: 13, format: moneyFormat, value: (row) => row.freightNoVat },
+      { key: "pvcNoVat", header: "PVC s/IVA", width: 14, format: moneyFormat, value: (row) => row.pvcNoVat },
+      { key: "pvcWithVat", header: "PVC c/IVA", width: 14, format: moneyFormat, value: (row) => row.pvcWithVat },
+      ...(isAmex ? [{ key: "pvcAmex", header: `PVC s/IVA + ${amexPct}%`, width: 16, format: moneyFormat, value: (row: CostRow) => plusPercentage(row.pvcNoVat, amexPct) }] : []),
+      { key: "profitAmt", header: "Utilidad $", width: 14, format: moneyFormat, value: (_row, calc) => round2(calc.profit) },
+      { key: "profitPct", header: "Util. %", width: 10, format: "0.00%", value: (_row, calc) => round2(calc.profitPct) / 100 },
+      { key: "stock", header: "Stock", width: 8, value: (row) => row.stock },
+    ];
+    // Las de código y producto siempre; el resto, las que se ven en la tabla y en el mismo orden.
+    const sheetColumns = [
+      ...allColumns.filter((column) => !column.key),
+      ...columns.flatMap((key) => allColumns.filter((column) => column.key === key)),
     ];
     const headerRow = 3;
     const data = [
       [`Estructura de costos · ${client}${channel ? ` · ${channel}` : ""}`],
       [`Período: ${validity} · ${exportable.length} producto${exportable.length === 1 ? "" : "s"}`],
       [],
-      columns.map((column) => column.header),
+      sheetColumns.map((column) => column.header),
       ...exportable.map((row) => {
         const calc = calculate(row, costoRates, precioRates);
-        return columns.map((column) => column.value(row, calc));
+        return sheetColumns.map((column) => column.value(row, calc));
       }),
     ];
     const sheet = XLSX.utils.aoa_to_sheet(data);
-    const lastCol = XLSX.utils.encode_col(columns.length - 1);
+    const lastCol = XLSX.utils.encode_col(sheetColumns.length - 1);
     sheet["!merges"] = [
-      { s: { r: 0, c: 0 }, e: { r: 0, c: columns.length - 1 } },
-      { s: { r: 1, c: 0 }, e: { r: 1, c: columns.length - 1 } },
+      { s: { r: 0, c: 0 }, e: { r: 0, c: sheetColumns.length - 1 } },
+      { s: { r: 1, c: 0 }, e: { r: 1, c: sheetColumns.length - 1 } },
     ];
-    sheet["!cols"] = columns.map((column) => ({ wch: column.width }));
+    sheet["!cols"] = sheetColumns.map((column) => ({ wch: column.width }));
     sheet["!autofilter"] = { ref: `A${headerRow + 1}:${lastCol}${data.length}` };
-    columns.forEach((column, colIndex) => {
+    sheetColumns.forEach((column, colIndex) => {
       if (!column.format) return;
       for (let rowIndex = headerRow + 1; rowIndex < data.length; rowIndex += 1) {
         const cell = sheet[XLSX.utils.encode_cell({ r: rowIndex, c: colIndex })];
@@ -838,6 +966,84 @@ export function CostStructureWorkspace() {
   const stickyTh =
     "sticky top-0 z-40 border-b border-r border-[#c3d0df] bg-[#eaf1df] px-1 py-2 text-center font-black text-[#34452f]";
 
+  // Encabezado de cada columna elegible: color del grupo, fórmula y orden.
+  const HEAD_TONE = {
+    base: "border-[#c3d0df] bg-[#eaf1df] text-[#34452f]",
+    price: "border-[#c3d0df] bg-[#ddeaf8] text-[#1a3a5c]",
+    amex: "border-[#c9b3e6] bg-[#efe6fb] text-[#4a2d73]",
+    previous: "border-[#e8cec8] bg-[#fff5f3] text-[#7a4a3a]",
+    current: "border-[#c3d0df] bg-[#fce6df] text-[#5c2a24]",
+  };
+  const HEADS: Record<CostColumn, { tone: keyof typeof HEAD_TONE; sort?: SortKey; formula?: string }> = {
+    supplier: { tone: "base", sort: "supplier", formula: "Proveedor guardado en estructura; si falta, maestro de productos." },
+    category: { tone: "base", sort: "category", formula: "Categoría guardada en estructura; si falta, maestro de productos." },
+    costDate: { tone: "price", sort: "costDgUpdatedAt", formula: "Fecha del último costo proveedor disponible. Puede diferir de la fecha del costo aplicado." },
+    costDg: { tone: "price", sort: "costDgNoVat", formula: "Costo DG aplicado: último costo guardado; si falta, último precio proveedor válido hasta el período." },
+    ppNoVat: { tone: "price", sort: "ppNoVat", formula: "Precio público con IVA / (1 + IVA / 100)." },
+    publicPrice: { tone: "price", sort: "publicPrice", formula: "último precio público positivo hasta el período; si falta, precio público guardado." },
+    ppAmex: { tone: "amex", formula: "Amex: precio público con IVA × (1 + porcentaje Amex / 100). Informativo." },
+    pvcAntDate: { tone: "previous", sort: "pvcUpdatedAt", formula: "Período del último ajuste guardado de este producto, independientemente del período seleccionado arriba." },
+    freightAnt: { tone: "previous", formula: "Flete del último ajuste guardado del producto. No se recalcula con el criterio del período seleccionado." },
+    pvcNoVatAnt: { tone: "previous", formula: "Precio de venta cliente sin IVA guardado. Es una referencia histórica." },
+    pvcWithVatAnt: { tone: "previous", formula: "Precio de venta cliente con IVA guardado. No se recalcula sumando el precio público y el flete." },
+    pvcDate: { tone: "current", formula: "Conserva el período guardado de cada producto. Solo una fila modificada toma el período seleccionado; se confirma al guardar." },
+    freight: { tone: "current", sort: "freightNoVat", formula: "Flete sin IVA: importe fijo o costo DG × porcentaje / 100, según criterio vigente." },
+    pvcNoVat: { tone: "current", sort: "pvcNoVat", formula: "Precio de venta cliente editable o propuesto por rentabilidad. PVC con IVA / (1 + IVA / 100)." },
+    pvcWithVat: { tone: "current", sort: "pvcWithVat", formula: "PVC sin IVA × (1 + IVA / 100). El flete integra el costo total; no se agrega de nuevo al aplicar IVA." },
+    pvcAmex: { tone: "amex", formula: "Amex: PVC sin IVA × (1 + porcentaje Amex / 100). Informativo: no cambia la utilidad." },
+    profitAmt: { tone: "base", sort: "profitAmt", formula: "PVC sin IVA − costo total. Costo total = costo DG + flete + cargos sobre costo y precio." },
+    profitPct: { tone: "base", sort: "profitPct", formula: "Utilidad / PVC sin IVA × 100. Margen sobre el precio de venta. Bordó: negativa · rojo: 0 a 15% · amarillo: 15 a 20% · azul: 20% o más." },
+    stock: { tone: "base", sort: "stock" },
+  };
+
+  function headCell(key: CostColumn) {
+    const head = HEADS[key];
+    const label = COST_COLUMNS[key].label;
+    return (
+      <th key={key} {...dragProps(key)} title={head.formula ?? "Arrastrá el encabezado para mover la columna"}
+        className={`sticky top-0 z-10 cursor-grab border-b px-1 py-2 text-center font-black ${HEAD_TONE[head.tone]}`}>
+        {head.sort ? sortable(head.sort, label) : label}
+        {head.formula && <ColumnFormula text={head.formula} />}
+      </th>
+    );
+  }
+
+  function bodyCell(key: CostColumn, row: CostRow, calc: ReturnType<typeof calculate>) {
+    const prev = row.previousAdjustment;
+    switch (key) {
+      case "supplier": return <td key={key} className={`${sourceCell} truncate`} title={row.supplier}>{row.supplier}</td>;
+      case "category": return <td key={key} className={`${sourceCell} truncate`}>{row.category || "—"}</td>;
+      case "costDate": return <td key={key} className="bg-[#eef5fc] px-1 py-1 text-center tabular-nums text-[#1a3a5c]">{displayPeriod(row.costDgUpdatedAt)}</td>;
+      case "costDg":
+        return (
+          <td key={key} className={`px-2 py-1 text-right tabular-nums ${row.hasPriceAlert ? "bg-[#fff0ec] font-bold text-[#b7433f]" : "bg-[#eef5fc] text-[#1a3a5c]"}`}>
+            {money(row.costDgNoVat)}
+          </td>
+        );
+      case "ppNoVat": return <td key={key} className="bg-[#eef5fc] px-2 py-1 text-right tabular-nums text-[#1a3a5c]">{money(calc.ppNoVat)}</td>;
+      case "publicPrice": return <td key={key} className="bg-[#eef5fc] px-2 py-1 text-right tabular-nums text-[#1a3a5c]">{money(row.publicPrice)}</td>;
+      case "ppAmex": return <td key={key} className="bg-[#f6f0fd] px-2 py-1 text-right font-bold tabular-nums text-[#4a2d73]">{money(plusPercentage(row.publicPrice, amexPct))}</td>;
+      case "pvcAntDate": return <td key={key} className="bg-[#fff5f3] px-1 py-1 text-center tabular-nums text-[#7a4a3a]">{displayPeriod(prev?.period ?? null)}</td>;
+      case "freightAnt": return <td key={key} className="bg-[#fff5f3] px-2 py-1 text-right tabular-nums text-[#7a4a3a]">{prev ? money(prev.freightNoVat) : "—"}</td>;
+      case "pvcNoVatAnt": return <td key={key} className="bg-[#fff5f3] px-2 py-1 text-right tabular-nums text-[#7a4a3a]">{prev ? money(prev.pvcNoVat) : "—"}</td>;
+      case "pvcWithVatAnt": return <td key={key} className="bg-[#fff5f3] px-2 py-1 text-right tabular-nums text-[#7a4a3a]">{prev ? money(prev.pvcWithVat) : "—"}</td>;
+      case "pvcDate":
+        return (
+          <td key={key} className="bg-[#fce6df] px-1 py-1 text-center tabular-nums text-[#5c2a24]">
+            {displayPeriod(displayedPvcPeriod(row, origMap.get(row.id), `${saveYear}-${saveMonth.padStart(2, "0")}`))}
+          </td>
+        );
+      // Flete editable: recalcula el PVC manteniendo el margen.
+      case "freight": return <td key={key} className="bg-[#fce6df] px-1.5 py-1"><MoneyInput value={row.freightNoVat} onChange={(v) => updateFreight(row.id, v)} className={numberInput} /></td>;
+      case "pvcNoVat": return <td key={key} className="bg-[#fce6df] px-1.5 py-1"><MoneyInput value={row.pvcNoVat} onChange={(v) => updateRow(row.id, "pvcNoVat", v)} className={numberInput} /></td>;
+      case "pvcWithVat": return <td key={key} className="bg-[#fce6df] px-1.5 py-1"><MoneyInput value={row.pvcWithVat} onChange={(v) => updateRow(row.id, "pvcWithVat", v)} className={numberInput} /></td>;
+      case "pvcAmex": return <td key={key} className="bg-[#f6f0fd] px-2 py-1 text-right font-bold tabular-nums text-[#4a2d73]">{money(plusPercentage(row.pvcNoVat, amexPct))}</td>;
+      case "profitAmt": return <td key={key} className={`${formulaCell} font-bold ${profitColor(calc.profitPct)}`}>{money(calc.profit)}</td>;
+      case "profitPct": return <td key={key} className={`${formulaCell} font-bold ${profitColor(calc.profitPct)}`}>{money(calc.profitPct)}%</td>;
+      case "stock": return <td key={key} className={`${sourceCell} text-right tabular-nums`}>{row.stock > 0 ? row.stock : "—"}</td>;
+    }
+  }
+
   // ── Render ────────────────────────────────────────────────────────────────
 
   return (
@@ -1120,6 +1326,33 @@ export function CostStructureWorkspace() {
                 ))}
               </select>
             </div>
+            <div className="relative" ref={colPickerRef}>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setColPickerOpen((open) => !open)}
+                className="h-8 text-[11px]"
+                title="Elegí qué columnas ver y en qué orden (también podés arrastrar los encabezados)"
+              >
+                <Columns3 size={13} /> Columnas
+                <span className="rounded-full bg-[#0b5bbb] px-1.5 text-[11px] font-black text-white">{columns.length}</span>
+              </Button>
+              {colPickerOpen && (
+                <ColPicker
+                  visibleCols={columns}
+                  allKeys={availableColumns}
+                  labelOf={(key) => COST_COLUMNS[key as CostColumn]?.label ?? key}
+                  onAdd={addColumn}
+                  onRemove={removeColumn}
+                  onMove={moveColumn}
+                  onMoveTo={moveColumnTo}
+                  onSave={() => void saveColumns()}
+                  saveState={colSaveState}
+                  onClose={closeColPicker}
+                />
+              )}
+            </div>
             <Button
               type="button"
               variant="secondary"
@@ -1128,8 +1361,8 @@ export function CostStructureWorkspace() {
               onClick={() => void exportExcel()}
               className="h-8 text-[11px]"
               title={someSelected
-                ? "Descargar en Excel los productos tildados, con todas las columnas"
-                : "Descargar en Excel todos los productos de la tabla, con todas las columnas"}
+                ? "Descargar en Excel los productos tildados, con las columnas que se ven"
+                : "Descargar en Excel todos los productos de la tabla, con las columnas que se ven"}
             >
               <Download size={13} /> Excel
             </Button>
@@ -1171,31 +1404,13 @@ export function CostStructureWorkspace() {
 
         {/* Table */}
         <div className="max-h-[calc(100vh-140px)] min-h-[320px] overflow-auto overscroll-contain bg-white">
-          <table className={`cost-table ${isAmex ? "w-[1760px]" : "w-[1600px]"} table-fixed border-separate text-left text-[11px]`} style={{ borderSpacing: 0 }}>
+          <table className={`cost-table table-fixed border-separate text-left text-[11px]`} style={{ borderSpacing: 0, width: tableWidth }}>
             <colgroup>
               <col style={{ width: 36 }} />
               <col style={{ width: 64 }} />
               <col style={{ width: 76 }} />
               <col style={{ width: 240 }} />
-              <col style={{ width: 80 }} />
-              <col style={{ width: 80 }} />
-              <col style={{ width: 56 }} />
-              <col style={{ width: 80 }} />
-              <col style={{ width: 72 }} />
-              <col style={{ width: 72 }} />
-              {isAmex && <col style={{ width: 80 }} />}
-              <col style={{ width: 56 }} />
-              <col style={{ width: 64 }} />
-              <col style={{ width: 80 }} />
-              <col style={{ width: 80 }} />
-              <col style={{ width: 56 }} />
-              <col style={{ width: 64 }} />
-              <col style={{ width: 80 }} />
-              <col style={{ width: 80 }} />
-              {isAmex && <col style={{ width: 80 }} />}
-              <col style={{ width: 64 }} />
-              <col style={{ width: 48 }} />
-              <col style={{ width: 40 }} />
+              {columns.map((key) => <col key={key} style={{ width: COST_COLUMNS[key].width }} />)}
               <col style={{ width: 32 }} />
             </colgroup>
             <thead>
@@ -1225,103 +1440,7 @@ export function CostStructureWorkspace() {
                   {sortable("product", "Producto")}
                   <InlineSearch value={productSearch} onChange={setProductSearch} />
                 <ColumnFormula text="Descripción guardada en estructura; si falta, maestro de productos." /></th>
-                {/* Regular cols */}
-                <th title="Proveedor guardado en estructura; si falta, maestro de productos." className="sticky top-0 z-10 w-20 border-b border-[#c3d0df] bg-[#eaf1df] px-1 py-2 text-center font-black text-[#34452f]">
-                  {sortable("supplier", "Proveedor")}
-                <ColumnFormula text="Proveedor guardado en estructura; si falta, maestro de productos." /></th>
-                <th title="Categoría guardada en estructura; si falta, maestro de productos." className="sticky top-0 z-10 w-20 border-b border-[#c3d0df] bg-[#eaf1df] px-1 py-2 text-center font-black text-[#34452f]">
-                  {sortable("category", "Categoría")}
-                <ColumnFormula text="Categoría guardada en estructura; si falta, maestro de productos." /></th>
-                {/* Price-file cols — blue tint */}
-                <th title="Fecha del último costo proveedor disponible. Puede diferir de la fecha del costo aplicado."
-                  className="sticky top-0 z-10 w-14 cursor-pointer select-none border-b border-[#c3d0df] bg-[#ddeaf8] px-1 py-2 text-center font-black text-[#1a3a5c] hover:bg-[#cfe0f5]"
-                  onClick={() => toggleSort("costDgUpdatedAt")}
-                >
-                  <span className="inline-flex items-center justify-center gap-0.5">
-                    Fecha costo
-                    <span className="text-[11px]">
-                      {sortKey === "costDgUpdatedAt" ? (sortDir === "asc" ? "↑" : "↓") : "↕"}
-                    </span>
-                  </span>
-                <ColumnFormula text="Fecha del último costo proveedor disponible. Puede diferir de la fecha del costo aplicado." /></th>
-                <th title="Costo DG aplicado: último costo guardado; si falta, último precio proveedor válido hasta el período." className="sticky top-0 z-10 w-20 border-b border-[#c3d0df] bg-[#ddeaf8] px-1 py-2 text-center font-black text-[#1a3a5c]">
-                  {sortable("costDgNoVat", "Costo DG s/IVA")}
-                <ColumnFormula text="Costo DG aplicado: último costo guardado; si falta, último precio proveedor válido hasta el período." /></th>
-                <th title="Precio público con IVA / (1 + IVA / 100)." className="sticky top-0 z-10 w-[72px] border-b border-[#c3d0df] bg-[#ddeaf8] px-1 py-2 text-center font-black text-[#1a3a5c]">
-                  {sortable("ppNoVat", "PP s/IVA")}
-                <ColumnFormula text="Precio público con IVA / (1 + IVA / 100)." /></th>
-                <th title="último precio público positivo hasta el período; si falta, precio público guardado." className="sticky top-0 z-10 w-[72px] border-b border-[#c3d0df] bg-[#ddeaf8] px-1 py-2 text-center font-black text-[#1a3a5c]">
-                  {sortable("publicPrice", "PP c/IVA")}
-                <ColumnFormula text="último precio público positivo hasta el período; si falta, precio público guardado." /></th>
-                {isAmex && (
-                  <th title="Amex: precio público con IVA × (1 + porcentaje Amex / 100). Informativo." className="sticky top-0 z-10 w-20 border-b border-[#c9b3e6] bg-[#efe6fb] px-1 py-2 text-center font-black text-[#4a2d73]">
-                    PP c/IVA + %
-                  <ColumnFormula text="Amex: precio público con IVA × (1 + porcentaje Amex / 100). Informativo." /></th>
-                )}
-                {/* Reference cols (anterior) — Fecha PVC ant primero */}
-                <th title="Período del último ajuste guardado de este producto, independientemente del período seleccionado arriba."
-                  className="sticky top-0 z-10 w-14 cursor-pointer select-none border-b border-[#e8cec8] bg-[#fff5f3]  px-1 py-2 text-center font-black text-[#7a4a3a] hover:bg-[#fce6df]"
-                  onClick={() => toggleSort("pvcUpdatedAt")}
-                >
-                  <span className="inline-flex items-center justify-center gap-0.5">
-                    Fecha PVC ant
-                    <span className="text-[11px]">
-                      {sortKey === "pvcUpdatedAt" ? (sortDir === "asc" ? "↑" : "↓") : "↕"}
-                    </span>
-                  </span>
-                <ColumnFormula text="Período del último ajuste guardado de este producto, independientemente del período seleccionado arriba." /></th>
-                <th title="Flete del último ajuste guardado del producto. No se recalcula con el criterio del período seleccionado." className="sticky top-0 z-10 w-16 border-b border-[#e8cec8] bg-[#fff5f3]  px-1 py-2 text-center font-black text-[#7a4a3a]">
-                  Flete ant
-                <ColumnFormula text="Flete del último ajuste guardado del producto. No se recalcula con el criterio del período seleccionado." /></th>
-                <th title="Precio de venta cliente sin IVA guardado. Es una referencia histórica." className="sticky top-0 z-10 w-20 border-b border-[#e8cec8] bg-[#fff5f3]  px-1 py-2 text-center font-black text-[#7a4a3a]">
-                  PVC s/IVA ant
-                <ColumnFormula text="Precio de venta cliente sin IVA guardado. Es una referencia histórica." /></th>
-                <th title="Precio de venta cliente con IVA guardado. No se recalcula sumando el precio público y el flete." className="sticky top-0 z-10 w-20 border-b border-[#e8cec8] bg-[#fff5f3]  px-1 py-2 text-center font-black text-[#7a4a3a]">
-                  PVC c/IVA ant
-                <ColumnFormula text="Precio de venta cliente con IVA guardado. No se recalcula sumando el precio público y el flete." /></th>
-                {/* Editable cols — current period */}
-                <th title="Conserva el período guardado de cada producto. Solo una fila modificada toma el período seleccionado; se confirma al guardar." className="sticky top-0 z-10 w-14 border-b border-[#c3d0df] bg-[#fce6df] px-1 py-2 text-center font-black text-[#5c2a24]">
-                  Fecha PVC
-                <ColumnFormula text="Conserva el período guardado de cada producto. Solo una fila modificada toma el período seleccionado; se confirma al guardar." /></th>
-                <th title="Flete sin IVA: importe fijo o costo DG × porcentaje / 100, según criterio vigente." className="sticky top-0 z-10 w-16 border-b border-[#c3d0df] bg-[#fce6df] px-1 py-2 text-center font-black text-[#5c2a24]">
-                  {sortable("freightNoVat", "Flete s/IVA")}
-                <ColumnFormula text="Flete sin IVA: importe fijo o costo DG × porcentaje / 100, según criterio vigente." /></th>
-                <th title="Precio de venta cliente editable o propuesto por rentabilidad. PVC con IVA / (1 + IVA / 100)." className="sticky top-0 z-10 w-20 border-b border-[#c3d0df] bg-[#fce6df] px-1 py-2 text-center font-black text-[#5c2a24]">
-                  {sortable("pvcNoVat", "PVC s/IVA")}
-                <ColumnFormula text="Precio de venta cliente editable o propuesto por rentabilidad. PVC con IVA / (1 + IVA / 100)." /></th>
-                <th title="PVC sin IVA × (1 + IVA / 100). El flete integra el costo total; no se agrega de nuevo al aplicar IVA." className="sticky top-0 z-10 w-20 border-b border-[#c3d0df] bg-[#fce6df] px-1 py-2 text-center font-black text-[#5c2a24]">
-                  {sortable("pvcWithVat", "PVC c/IVA")}
-                <ColumnFormula text="PVC sin IVA × (1 + IVA / 100). El flete integra el costo total; no se agrega de nuevo al aplicar IVA." /></th>
-                {isAmex && (
-                  <th title="Amex: PVC sin IVA × (1 + porcentaje Amex / 100). Informativo: no cambia la utilidad." className="sticky top-0 z-10 w-20 border-b border-[#c9b3e6] bg-[#efe6fb] px-1 py-2 text-center font-black text-[#4a2d73]">
-                    PVC s/IVA + %
-                  <ColumnFormula text="Amex: PVC sin IVA × (1 + porcentaje Amex / 100). Informativo: no cambia la utilidad." /></th>
-                )}
-                <th title="PVC sin IVA − costo total. Costo total = costo DG + flete + cargos sobre costo y precio."
-                  className="sticky top-0 z-10 w-16 cursor-pointer select-none border-b border-[#c3d0df] bg-[#eaf1df] px-1 py-2 text-center font-black text-[#34452f] hover:bg-[#d8e8cb]"
-                  onClick={() => toggleSort("profitAmt")}
-                >
-                  <span className="inline-flex items-center justify-center gap-0.5">
-                    Utilidad $
-                    <span className="text-[11px]">
-                      {sortKey === "profitAmt" ? (sortDir === "asc" ? "↑" : "↓") : "↕"}
-                    </span>
-                  </span>
-                <ColumnFormula text="PVC sin IVA − costo total. Costo total = costo DG + flete + cargos sobre costo y precio." /></th>
-                <th title="Utilidad / PVC sin IVA × 100. Margen sobre el precio de venta. Bordó: negativa · rojo: 0 a 15% · amarillo: 15 a 20% · azul: 20% o más."
-                  className="sticky top-0 z-10 w-12 cursor-pointer select-none border-b border-[#c3d0df] bg-[#eaf1df] px-1 py-2 text-center font-black text-[#34452f] hover:bg-[#d8e8cb]"
-                  onClick={() => toggleSort("profitPct")}
-                >
-                  <span className="inline-flex items-center justify-center gap-0.5">
-                    Util. %
-                    <span className="text-[11px]">
-                      {sortKey === "profitPct" ? (sortDir === "asc" ? "↑" : "↓") : "↕"}
-                    </span>
-                  </span>
-                <ColumnFormula text="Utilidad / PVC sin IVA × 100. Margen sobre el precio de venta. Bordó: negativa · rojo: 0 a 15% · amarillo: 15 a 20% · azul: 20% o más." /></th>
-                <th className="sticky top-0 z-10 w-10 border-b border-[#c3d0df] bg-[#eaf1df] px-1 py-2 text-center font-black text-[#34452f]">
-                  {sortable("stock", "Stock")}
-                </th>
+                {columns.map((key) => headCell(key))}
                 <th className="sticky top-0 z-10 w-8 border-b border-[#c3d0df] bg-[#eaf1df] px-1 py-2" />
               </tr>
             </thead>
@@ -1439,94 +1558,7 @@ export function CostStructureWorkspace() {
                       >
                         {row.product}
                       </td>
-                      {/* Regular cells */}
-                      <td className={`${sourceCell} truncate`} title={row.supplier}>
-                        {row.supplier}
-                      </td>
-                      <td className={`${sourceCell} truncate`}>
-                        {row.category || "—"}
-                      </td>
-                      {/* Price-file cols — blue tint */}
-                      <td className="bg-[#eef5fc] px-1 py-1 text-center tabular-nums text-[#1a3a5c]">
-                        {displayPeriod(row.costDgUpdatedAt)}
-                      </td>
-                      <td
-                        className={`px-2 py-1 text-right tabular-nums ${row.hasPriceAlert ? "bg-[#fff0ec] font-bold text-[#b7433f]" : "bg-[#eef5fc] text-[#1a3a5c]"}`}
-                      >
-                        {money(row.costDgNoVat)}
-                      </td>
-                      <td className="bg-[#eef5fc] px-2 py-1 text-right tabular-nums text-[#1a3a5c]">
-                        {money(calc.ppNoVat)}
-                      </td>
-                      <td className="bg-[#eef5fc] px-2 py-1 text-right tabular-nums text-[#1a3a5c]">
-                        {money(row.publicPrice)}
-                      </td>
-                      {isAmex && (
-                        <td className="bg-[#f6f0fd] px-2 py-1 text-right font-bold tabular-nums text-[#4a2d73]">
-                          {money(plusPercentage(row.publicPrice, amexPct))}
-                        </td>
-                      )}
-                      {/* Reference cols — last loaded values (Fecha PVC ant primero) */}
-                      <td className="bg-[#fff5f3] px-1 py-1 text-center tabular-nums text-[#7a4a3a]">
-                        {displayPeriod(row.previousAdjustment?.period ?? null)}
-                      </td>
-                      <td className="bg-[#fff5f3] px-2 py-1 text-right tabular-nums text-[#7a4a3a]">
-                        {row.previousAdjustment ? money(row.previousAdjustment.freightNoVat) : "—"}
-                      </td>
-                      <td className="bg-[#fff5f3] px-2 py-1 text-right tabular-nums text-[#7a4a3a]">
-                        {row.previousAdjustment ? money(row.previousAdjustment.pvcNoVat) : "—"}
-                      </td>
-                      <td className="bg-[#fff5f3] px-2 py-1 text-right tabular-nums text-[#7a4a3a]">
-                        {row.previousAdjustment ? money(row.previousAdjustment.pvcWithVat) : "—"}
-                      </td>
-                      {/* Fecha PVC actual (período seleccionado) */}
-                      <td className="bg-[#fce6df] px-1 py-1 text-center tabular-nums text-[#5c2a24]">
-                        {displayPeriod(displayedPvcPeriod(row, origMap.get(row.id), `${saveYear}-${saveMonth.padStart(2, "0")}`))}
-                      </td>
-                      {/* Flete editable — recalcula PVC manteniendo margen */}
-                      <td className="bg-[#fce6df] px-1.5 py-1">
-                        <MoneyInput
-                          value={row.freightNoVat}
-                          onChange={(v) => updateFreight(row.id, v)}
-                          className={numberInput}
-                        />
-                      </td>
-                      {/* PVC s/IVA editable */}
-                      <td className="bg-[#fce6df] px-1.5 py-1">
-                        <MoneyInput
-                          value={row.pvcNoVat}
-                          onChange={(v) => updateRow(row.id, "pvcNoVat", v)}
-                          className={numberInput}
-                        />
-                      </td>
-                      {/* PVC c/IVA auto-linked */}
-                      <td className="bg-[#fce6df] px-1.5 py-1">
-                        <MoneyInput
-                          value={row.pvcWithVat}
-                          onChange={(v) => updateRow(row.id, "pvcWithVat", v)}
-                          className={numberInput}
-                        />
-                      </td>
-                      {isAmex && (
-                        <td className="bg-[#f6f0fd] px-2 py-1 text-right font-bold tabular-nums text-[#4a2d73]">
-                          {money(plusPercentage(row.pvcNoVat, amexPct))}
-                        </td>
-                      )}
-                      {/* Utilidad */}
-                      <td
-                        className={`${formulaCell} font-bold ${profitColor(calc.profitPct)}`}
-                      >
-                        {money(calc.profit)}
-                      </td>
-                      <td
-                        className={`${formulaCell} font-bold ${profitColor(calc.profitPct)}`}
-                      >
-                        {money(calc.profitPct)}%
-                      </td>
-                      {/* Stock — moved to end */}
-                      <td className={`${sourceCell} text-right tabular-nums`}>
-                        {row.stock > 0 ? row.stock : "—"}
-                      </td>
+                      {columns.map((key) => bodyCell(key, row, calc))}
                       {/* Expand toggle */}
                       <td className="bg-[#f8fafd] px-1 py-1 text-center">
                         <button
