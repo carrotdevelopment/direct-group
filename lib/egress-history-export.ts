@@ -37,7 +37,33 @@ function decimalNumber(value: string): string | number {
   return /^-?\d+\.\d+$/.test(trimmed) ? Number(trimmed) : value;
 }
 
-export function egressExportSheet(rows: EgressExportRow[], columns: { key: string; label: string }[]) {
+const PLANILLA = " (planilla)";
+
+// Lo migrado de las planillas guardó algunos datos como "IdCliente (planilla)", "Provincia (planilla)", etc.; lo
+// cargado desde la plataforma, como "IdCliente". En el Excel van juntos en la columna sin "(planilla)" cuando
+// esa está vacía, y la de "(planilla)" sale solo si le queda algún dato distinto.
+function mergePlanillaColumns(rows: EgressExportRow[], columns: { key: string; label: string }[]) {
+  const keys = new Set(columns.map((column) => column.key));
+  const pairs = columns
+    .filter((column) => column.key.endsWith(PLANILLA) && keys.has(column.key.slice(0, -PLANILLA.length)))
+    .map((column) => [column.key, column.key.slice(0, -PLANILLA.length)] as const);
+  if (pairs.length === 0) return { rows, columns };
+  const merged = rows.map((row) => {
+    const raw = { ...row.raw };
+    for (const [planilla, base] of pairs) {
+      const value = (raw[planilla] ?? "").trim();
+      if (!value) continue;
+      if (!(raw[base] ?? "").trim()) raw[base] = raw[planilla];
+      if ((raw[base] ?? "").trim() === value) delete raw[planilla];
+    }
+    return { ...row, raw };
+  });
+  const kept = columns.filter((column) => !pairs.some(([planilla]) => planilla === column.key) || merged.some((row) => (row.raw[column.key] ?? "").trim()));
+  return { rows: merged, columns: kept };
+}
+
+export function egressExportSheet(sourceRows: EgressExportRow[], sourceColumns: { key: string; label: string }[]) {
+  const { rows, columns } = mergePlanillaColumns(sourceRows, sourceColumns);
   return [
     columns.map((column) => column.label),
     ...rows.map((row) => columns.map((column) => egressExportCell(row, column.key))),

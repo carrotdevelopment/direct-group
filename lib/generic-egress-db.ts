@@ -1,7 +1,7 @@
 import { Prisma } from "../node_modules/.prisma/excel-client";
 import { excelPostgres } from "@/lib/excel-postgres-client-core";
 import { egressSchemas, type EgressClient, type EgressRow } from "@/lib/operation-excel-db";
-import { egressSourceHash, validateEgressScope, type EgressBulkScope } from "@/lib/egress-controls";
+import { argentinaDayRange, egressSourceHash, validateEgressScope, type EgressBulkScope, type EgressDateBy } from "@/lib/egress-controls";
 import { slashDate } from "@/lib/egress-file-layout";
 
 export type CanonicalEgressField =
@@ -421,6 +421,8 @@ function rowForUi(row: Awaited<ReturnType<typeof excelPostgres.egress.findFirst>
   return {
     ...currentPayload,
     "ID egreso": row.id.toString(),
+    "Cargado el": loadedAt(row.createdAt),
+    "Cargado por": row.createdBy ?? "",
     "Modificado por": row.modifiedBy ?? "",
     Cliente: row.client,
     fecha: date,
@@ -435,18 +437,31 @@ function rowForUi(row: Awaited<ReturnType<typeof excelPostgres.egress.findFirst>
   } as EgressRow;
 }
 
+// Fecha y hora de carga en Argentina, como "30/11/2026 10:15".
+function loadedAt(value: Date | null | undefined) {
+  if (!value) return "";
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("es-AR", {
+    timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(value).map((part) => [part.type, part.value]));
+  return `${parts.day}/${parts.month}/${parts.year} ${parts.hour}:${parts.minute}`;
+}
+
 function number(value: { toString(): string } | number | null | undefined) {
   return value == null ? 0 : Number(value.toString());
 }
 
-function egressRowsWhere(options: { client?: EgressClient; from?: string; to?: string }): Prisma.EgressWhereInput {
+type EgressRange = { client?: EgressClient; from?: string; to?: string; by?: EgressDateBy };
+
+function egressRowsWhere(options: EgressRange): Prisma.EgressWhereInput {
   return {
     client: options.client ? { equals: options.client, mode: "insensitive" } : undefined,
     deletedAt: null,
-    date: {
-      gte: options.from ? new Date(`${options.from}T00:00:00.000Z`) : undefined,
-      lte: options.to ? new Date(`${options.to}T23:59:59.999Z`) : undefined,
-    },
+    ...(options.by === "carga" ? { createdAt: argentinaDayRange(options.from, options.to) } : {
+      date: {
+        gte: options.from ? new Date(`${options.from}T00:00:00.000Z`) : undefined,
+        lte: options.to ? new Date(`${options.to}T23:59:59.999Z`) : undefined,
+      },
+    }),
   };
 }
 
@@ -455,14 +470,18 @@ export const EGRESS_SEARCH_LIMIT = 1000;
 
 // Busca un texto en todo el historial del cliente: código, producto, comentario, destino, número de egreso y los
 // datos originales de la fila (certificado, pedido, nombre, etc.). Devuelve los más nuevos.
-export async function searchEgressIds(client: EgressClient, search: string, from?: string, to?: string) {
+export async function searchEgressIds(client: EgressClient, search: string, from?: string, to?: string, by?: EgressDateBy) {
   const query = search.trim().toLowerCase();
   const like = `%${query.replace(/[\\%_]/g, "\\$&")}%`;
+  const byLoad = by === "carga";
+  const loaded = argentinaDayRange(from, to);
   const rows = await excelPostgres.$queryRaw<{ id: bigint }[]>`
     select e.id from egresos e left join egresos_raw_backup r on r.id = e.raw_row_id
     where e.cliente = ${client} and e.deleted_at is null
-      and (${from ?? null}::date is null or e.fecha >= ${from ?? null}::date)
-      and (${to ?? null}::date is null or e.fecha <= ${to ?? null}::date)
+      and (${byLoad} or ${from ?? null}::date is null or e.fecha >= ${from ?? null}::date)
+      and (${byLoad} or ${to ?? null}::date is null or e.fecha <= ${to ?? null}::date)
+      and (not ${byLoad} or ${loaded.gte ?? null}::timestamptz is null or e.created_at >= ${loaded.gte ?? null}::timestamptz)
+      and (not ${byLoad} or ${loaded.lte ?? null}::timestamptz is null or e.created_at <= ${loaded.lte ?? null}::timestamptz)
       and (lower(concat_ws(' ', e.codigo_cliente, e.codigo_unico, e.producto, e.comentarios, e.destino)) like ${like}
         or e.id::text = ${query}
         or (lower(r.datos_originales::text) like ${like}
@@ -471,11 +490,11 @@ export async function searchEgressIds(client: EgressClient, search: string, from
   return rows.map((row) => row.id);
 }
 
-export function countGenericEgressRows(options: { client?: EgressClient; from?: string; to?: string }) {
+export function countGenericEgressRows(options: EgressRange) {
   return excelPostgres.egress.count({ where: egressRowsWhere(options) });
 }
 
-export async function readGenericEgressRows(options: { client?: EgressClient; from?: string; to?: string; limit?: number; ids?: bigint[] } = {}) {
+export async function readGenericEgressRows(options: EgressRange & { limit?: number; ids?: bigint[] } = {}) {
   const rows = await excelPostgres.egress.findMany({
     where: options.ids ? { id: { in: options.ids }, deletedAt: null } : egressRowsWhere(options),
     include: { rawRow: { select: { payload: true } } },
@@ -528,7 +547,9 @@ function bulkWhere(client: EgressClient, scope: EgressBulkScope): Prisma.EgressW
   if (!validateEgressScope(scope)) throw new Error("Elegí una subida o un rango de fechas válido y completo.");
   return {
     client, deletedAt: null,
-    ...(scope.batchId ? { rawRow: { batchId: BigInt(scope.batchId) } } : {
+    ...(scope.batchId ? { rawRow: { batchId: BigInt(scope.batchId) } } : scope.by === "carga" ? {
+      createdAt: argentinaDayRange(scope.from, scope.to),
+    } : {
       date: { gte: new Date(`${scope.from}T00:00:00Z`), lte: new Date(`${scope.to}T00:00:00Z`) },
     }),
   };

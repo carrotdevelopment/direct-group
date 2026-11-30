@@ -10,7 +10,18 @@ export function egressSourceHash(record: Record<string, unknown>) {
   return createHash("sha256").update(JSON.stringify(entries)).digest("hex");
 }
 
-export type EgressBulkScope = { batchId?: string; from?: string; to?: string };
+// by "carga": el rango es por fecha en que se cargó el egreso en la plataforma, no por la del egreso.
+export type EgressDateBy = "operacion" | "carga";
+export type EgressBulkScope = { batchId?: string; from?: string; to?: string; by?: EgressDateBy };
+export const validDateBy = (value: unknown): value is EgressDateBy | undefined => value === undefined || value === "operacion" || value === "carga";
+
+// Rango de un día completo en Argentina, para filtrar por fecha de carga.
+export function argentinaDayRange(from?: string, to?: string) {
+  return {
+    gte: from ? new Date(`${from}T00:00:00.000-03:00`) : undefined,
+    lte: to ? new Date(`${to}T23:59:59.999-03:00`) : undefined,
+  };
+}
 
 export function validDate(value: string) {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) &&
@@ -19,6 +30,7 @@ export function validDate(value: string) {
 }
 
 export function validateEgressScope(scope: EgressBulkScope) {
+  if (!validDateBy(scope.by)) return false;
   if (scope.batchId) return /^\d+$/.test(scope.batchId) && BigInt(scope.batchId) > 0n && !scope.from && !scope.to;
   return !!scope.from && !!scope.to && validDate(scope.from) && validDate(scope.to) && scope.from <= scope.to;
 }

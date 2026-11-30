@@ -1028,13 +1028,15 @@ function FlatHistoryTable({ lotes, configs, cliente, onDeleteRows, onUpdateRow, 
   lotes: Lote[]; configs: ClienteConfig[]; cliente: string;
   onDeleteRows: (targets: { loteId: string; rowIdx: number }[]) => void;
   onUpdateRow: (loteId: string, rowIdx: number, fila: Fila) => void;
-  onRangeChange: (from: string, to: string) => void;
+  onRangeChange: (from: string, to: string, by: "operacion" | "carga") => void;
   onSearchChange: (search: string) => void;
   onProductChanged: (message: string) => void;
 }) {
   const [desde,        setDesde]        = useState(HISTORY_DEFAULT_START);
   const [hasta,        setHasta]        = useState(TODAY);
-  useEffect(() => { onRangeChange(desde, hasta); }, [desde, hasta, onRangeChange]);
+  // Fechas del egreso, o de cuándo se cargó en la plataforma (para ver lo que se subió un día).
+  const [dateBy,       setDateBy]       = useState<"operacion" | "carga">("operacion");
+  useEffect(() => { onRangeChange(desde, hasta, dateBy); }, [desde, hasta, dateBy, onRangeChange]);
   const [tipoFilter,   setTipoFilter]   = useState<Set<TipoEgreso>>(new Set());
   const [search,       setSearch]       = useState("");
   // Se espera a que dejen de escribir: la búsqueda revisa todo el historial en el servidor.
@@ -1163,8 +1165,9 @@ function FlatHistoryTable({ lotes, configs, cliente, onDeleteRows, onUpdateRow, 
     return source
       .filter((r) => {
         if (tipoFilter.size > 0 && !tipoFilter.has(r.tipo)) return false;
-        if (desde && r.fecha && r.fecha < desde) return false;
-        if (hasta && r.fecha && r.fecha > hasta) return false;
+        // Por fecha de carga ya filtra el servidor.
+        if (dateBy === "operacion" && desde && r.fecha && r.fecha < desde) return false;
+        if (dateBy === "operacion" && hasta && r.fecha && r.fecha > hasta) return false;
         if (q && ![r.fecha, r.codigo, r.desc, r.cant, ...Object.values(r.raw)].some((v) => v.toLowerCase().includes(q))) return false;
         return true;
       })
@@ -1184,7 +1187,7 @@ function FlatHistoryTable({ lotes, configs, cliente, onDeleteRows, onUpdateRow, 
         }
         return sortDir === "asc" ? cmp : -cmp;
       });
-  }, [tipoFilter, desde, hasta, search, sortCol, sortDir, dateParts]);
+  }, [tipoFilter, desde, hasta, dateBy, search, sortCol, sortDir, dateParts]);
 
   const filtered = useMemo(() => (hasFilter ? applyFilters(allFlat) : []), [hasFilter, applyFilters, allFlat]);
   // Se dibujan de a EGRESS_PAGE filas: con miles de filas juntas la página se ponía lenta.
@@ -1199,7 +1202,7 @@ function FlatHistoryTable({ lotes, configs, cliente, onDeleteRows, onUpdateRow, 
     setExporting(true);
     setExportError("");
     try {
-      const query = new URLSearchParams({ client: cliente, from: desde, to: hasta, limit: String(EGRESS_EXPORT_MAX_ROWS), export: "1" });
+      const query = new URLSearchParams({ client: cliente, from: desde, to: hasta, by: dateBy, limit: String(EGRESS_EXPORT_MAX_ROWS), export: "1" });
       if (search.trim().length >= 3) query.set("q", search.trim());
       const response = await fetch(`/api/local-db/egresos?${query}`);
       const data = (await response.json()) as { rows?: Record<string, unknown>[]; message?: string };
@@ -1325,6 +1328,13 @@ function FlatHistoryTable({ lotes, configs, cliente, onDeleteRows, onUpdateRow, 
             <option value="">Personalizado</option><option value="today">Hoy</option><option value="yesterday">Ayer</option>
             <option value="7days">Últimos 7 días</option><option value="30days">Últimos 30 días</option>
             <option value="month">Este mes</option><option value="lastMonth">Mes anterior</option>
+          </select>
+        </label>
+        <label className="text-xs">Fechas de
+          <select aria-label="Tipo de fecha" value={dateBy} onChange={(e) => setDateBy(e.target.value as "operacion" | "carga")}
+            title="Del egreso, o de cuándo se cargó en la plataforma (por ejemplo, todo lo que se subió hoy aunque sea de otros días)"
+            className="ml-2 h-9 rounded-lg border border-[#dbe4ef] bg-white px-2">
+            <option value="operacion">Egreso</option><option value="carga">Carga en la plataforma</option>
           </select>
         </label>
         {/* Date range */}
@@ -1583,9 +1593,9 @@ function EditForm({ fila, tipo, configs, cliente, onSave, onCancel }: {
 export function EgressWorkspace() {
   const latestLoad = useRef(0);
   const [batches, setBatches] = useState<EgressBatchOption[]>([]);
-  const [historyRange, setHistoryRange] = useState({ from: HISTORY_DEFAULT_START, to: TODAY });
-  const onRangeChange = useCallback((from: string, to: string) => {
-    setHistoryRange(current => current.from === from && current.to === to ? current : { from, to });
+  const [historyRange, setHistoryRange] = useState<{ from: string; to: string; by: "operacion" | "carga" }>({ from: HISTORY_DEFAULT_START, to: TODAY, by: "operacion" });
+  const onRangeChange = useCallback((from: string, to: string, by: "operacion" | "carga") => {
+    setHistoryRange(current => current.from === from && current.to === to && current.by === by ? current : { from, to, by });
   }, []);
   const [historySearch, setHistorySearch] = useState("");
   const [configs, setConfigs] = useState<ClienteConfig[]>(INITIAL_CONFIGS);

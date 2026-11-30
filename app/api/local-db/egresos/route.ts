@@ -5,7 +5,8 @@ import { createHash } from "node:crypto";
 import { auth } from "@/auth";
 import { egressSchemas, parseEgressWorkbook, type EgressClient } from "@/lib/operation-excel-db";
 import { validateUploadedFile } from "@/lib/upload-validation";
-import { validateEgressScope, validDate, type EgressBulkScope } from "@/lib/egress-controls";
+import { validateEgressScope, validDate, validDateBy, type EgressBulkScope } from "@/lib/egress-controls";
+import { prisma } from "@/server/lib/prisma";
 import { EGRESS_EXPORT_MAX_ROWS, egressExportTooLargeMessage } from "@/lib/egress-history-export";
 import { EGRESS_SEARCH_LIMIT, searchEgressIds,
   appendGenericEgressRecords, countGenericEgressRows, DuplicateEgressImportError, getGenericEgressSummary,
@@ -22,6 +23,16 @@ async function actorId() {
 }
 const unauthorized = () => bad("Iniciá sesión con permisos de edición para registrar quién realiza el cambio.", 401);
 
+// "Cargado por" y "Modificado por" se guardan con el ID del usuario: se muestran con su nombre.
+async function withUserNames<T extends Record<string, unknown>>(rows: T[]) {
+  const ids = new Set(rows.flatMap((row) => [row["Cargado por"], row["Modificado por"]]).filter((id): id is string => typeof id === "string" && id !== ""));
+  if (ids.size === 0) return rows;
+  const users = await prisma.user.findMany({ where: { id: { in: [...ids] } }, select: { id: true, name: true, email: true } });
+  const names = new Map(users.map((user) => [user.id, user.name || user.email]));
+  const named = (value: unknown) => (typeof value === "string" && names.get(value)) || value;
+  return rows.map((row) => ({ ...row, "Cargado por": named(row["Cargado por"]), "Modificado por": named(row["Modificado por"]) }));
+}
+
 export async function GET(request: Request) {
   const denied = await checkApiAccess(["ventas"], false);
   if (denied) return denied;
@@ -32,8 +43,11 @@ export async function GET(request: Request) {
   const from = url.searchParams.get("from") || undefined;
   const to = url.searchParams.get("to") || undefined;
   if ((from && !validDate(from)) || (to && !validDate(to)) || (from && to && from > to)) return bad("Rango de fechas inválido.");
+  // by=carga: las fechas son las de carga en la plataforma, no las del egreso.
+  const by = url.searchParams.get("by") || undefined;
+  if (!validDateBy(by)) return bad("Tipo de fecha inválido.");
   if (url.searchParams.get("preview") === "1") {
-    const scope = { batchId: url.searchParams.get("batchId") || undefined, from, to };
+    const scope = { batchId: url.searchParams.get("batchId") || undefined, from, to, by };
     if (!isClient(client) || !validateEgressScope(scope)) return bad("Elegí una subida o un rango de fechas completo.");
     return NextResponse.json({ count: await previewEgressDeactivation(client, scope) });
   }
@@ -43,11 +57,11 @@ export async function GET(request: Request) {
   const isExport = url.searchParams.get("export") === "1";
   // Con una búsqueda se revisa todo el historial del cliente, no solo lo que muestra la pantalla.
   const search = (url.searchParams.get("q") || "").trim().slice(0, 100);
-  const ids = search.length >= 3 && isClient(client) ? await searchEgressIds(client, search, from, to) : undefined;
+  const ids = search.length >= 3 && isClient(client) ? await searchEgressIds(client, search, from, to, by) : undefined;
   if (isExport) {
     if (!isClient(client)) return bad("Elegí un cliente para exportar.");
     if (ids && ids.length >= EGRESS_SEARCH_LIMIT) return bad(`La búsqueda tiene más de ${EGRESS_SEARCH_LIMIT} egresos: acotala o acotá las fechas para exportar.`, 413);
-    const rows = ids ? ids.length : await countGenericEgressRows({ client, from, to });
+    const rows = ids ? ids.length : await countGenericEgressRows({ client, from, to, by });
     if (rows > EGRESS_EXPORT_MAX_ROWS) return bad(egressExportTooLargeMessage(rows), 413);
   }
   const maxRows = isExport ? EGRESS_EXPORT_MAX_ROWS : 5000;
@@ -56,7 +70,7 @@ export async function GET(request: Request) {
     clients: Object.keys(egressSchemas).filter((name) => inClientScope(scope, name)),
     summary: filterByClientScope(scope, await getGenericEgressSummary(), (item) => item.client),
     // Quien ve solo algunos clientes no recibe filas sin elegir uno: serían las de todos.
-    rows: scope !== null && !isClient(client) ? [] : await readGenericEgressRows({ client: isClient(client) ? client : undefined, from, to, limit, ids }),
+    rows: scope !== null && !isClient(client) ? [] : withUserNames(await readGenericEgressRows({ client: isClient(client) ? client : undefined, from, to, by, limit, ids })),
     searchFull: !!ids && ids.length >= EGRESS_SEARCH_LIMIT,
     batches: isClient(client) ? await readEgressBatches(client) : [], source: "postgresql",
   });

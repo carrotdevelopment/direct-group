@@ -38,6 +38,18 @@ describe("exportación del historial de egresos", () => {
     expect(egressExportSheet([{ ...row, raw: { ...row.raw, Amount: "921594.08" } }], columns)[1]).toEqual([921594.08, ""]);
   });
 
+  it("junta las columnas (planilla) de lo migrado con las de lo cargado en la plataforma", () => {
+    const columns = [{ key: "IdCliente", label: "IdCliente" }, { key: "Fecha pedido", label: "Fecha pedido" },
+      { key: "IdCliente (planilla)", label: "IdCliente (planilla)" }, { key: "Fecha pedido (planilla)", label: "Fecha pedido (planilla)" }];
+    const nuevo = { ...row, raw: { IdCliente: "C1", "Fecha pedido": "2026-11-17" } };
+    const migrado = { ...row, raw: { "IdCliente (planilla)": "C2", "Fecha pedido": "2026-11-20", "Fecha pedido (planilla)": "2026-11-13" } };
+    expect(egressExportSheet([nuevo, migrado], columns)).toEqual([
+      ["IdCliente", "Fecha pedido", "Fecha pedido (planilla)"],
+      ["C1", "2026-11-17", ""],
+      ["C2", "2026-11-20", "2026-11-13"],
+    ]);
+  });
+
   it("arma el nombre del archivo con el cliente y las fechas", () => {
     expect(egressExportFileName("Banco Macro / DG", "2026-10-01", "2026-10-31")).toBe("egresos-Banco-Macro-DG-2026-10-01-a-2026-10-31.xlsx");
   });

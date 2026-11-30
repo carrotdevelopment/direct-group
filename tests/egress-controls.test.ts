@@ -14,6 +14,8 @@ describe("controles de egresos", () => {
     expect(validateEgressScope({ from: "2026-09-10", to: "2026-09-01" })).toBe(false);
     expect(validateEgressScope({ batchId: "123" })).toBe(true);
     expect(validateEgressScope({ from: "2026-09-01", to: "2026-09-09" })).toBe(true);
+    expect(validateEgressScope({ from: "2026-11-30", to: "2026-11-30", by: "carga" })).toBe(true);
+    expect(validateEgressScope({ from: "2026-11-30", to: "2026-11-30", by: "otra" as "carga" })).toBe(false);
   });
   it("calcula fechas relativas inclusivas sin UTC ni errores al cambiar de año", () => {
     const now = new Date(2026, 0, 3, 22);
