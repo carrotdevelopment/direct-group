@@ -14,8 +14,8 @@ export function EgressBulkDeactivate({ client, batches, onComplete }: {
   const [count, setCount] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const scope = mode === "batch" ? { batchId } : mode === "carga" ? { from, to, by: "carga" } : { from, to };
-  const ready = mode === "batch" ? !!batchId : !!from && !!to && from <= to;
+  const scope = mode === "batch" ? { batchId } : mode === "carga" ? { from, to: from, by: "carga" } : { from, to };
+  const ready = mode === "batch" ? !!batchId : mode === "carga" ? !!from : !!from && !!to && from <= to;
   async function run(confirm: boolean) {
     setBusy(true); setMessage("");
     try {
@@ -34,7 +34,7 @@ export function EgressBulkDeactivate({ client, batches, onComplete }: {
   const inputClass = "rounded-lg border border-[#dbe4ef] bg-white px-3 py-2 text-xs";
   return <section className="card space-y-3 p-4" aria-label="Inactivar carga completa">
     <h2 className="text-sm font-bold">Inactivar archivo o rango de fechas</h2>
-    <p className="text-xs text-[#5a6a82]">Afecta todos los egresos activos del cliente dentro del alcance elegido, aunque no estén visibles en la grilla. Con fecha de carga entra todo lo que se cargó esos días, sea cual sea la fecha del egreso. Se conserva el respaldo original.</p>
+    <p className="text-xs text-[#5a6a82]">Afecta todos los egresos activos del cliente dentro del alcance elegido, aunque no estén visibles en la grilla. Con fecha de carga entra todo lo que se cargó ese día, sea cual sea la fecha del egreso. Se conserva el respaldo original.</p>
     <div className="flex flex-wrap items-center gap-2">
       <select aria-label="Tipo de baja" className={inputClass} value={mode} disabled={busy} onChange={e => { setMode(e.target.value); setCount(null); }}>
         <option value="batch">Archivo / subida</option><option value="date">Fecha de operación</option><option value="carga">Fecha de carga en la plataforma</option>
@@ -42,7 +42,7 @@ export function EgressBulkDeactivate({ client, batches, onComplete }: {
       {mode === "batch" ? <select aria-label="Subida a inactivar" className={inputClass} value={batchId} disabled={busy} onChange={e => { setBatchId(e.target.value); setCount(null); }}>
         <option value="">Elegí una subida</option>
         {batches.map(batch => <option key={batch.id} value={batch.id}>#{batch.id} · {batch.fileName || "Carga manual"} · {new Date(batch.createdAt).toLocaleString("es-AR")} · {batch.importedRows} filas</option>)}
-      </select> : <>
+      </select> : mode === "carga" ? <label className="text-xs">Cargado el <input aria-label="Baja cargados el" type="date" className={inputClass} value={from} disabled={busy} onChange={e => { setFrom(e.target.value); setCount(null); }} /></label> : <>
         <label className="text-xs">Desde <input aria-label="Baja desde" type="date" className={inputClass} value={from} disabled={busy} onChange={e => { setFrom(e.target.value); setCount(null); }} /></label>
         <label className="text-xs">Hasta <input aria-label="Baja hasta" type="date" className={inputClass} value={to} disabled={busy} onChange={e => { setTo(e.target.value); setCount(null); }} /></label>
       </>}

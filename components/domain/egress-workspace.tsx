@@ -1036,8 +1036,13 @@ function FlatHistoryTable({ lotes, configs, cliente, onDeleteRows, onUpdateRow, 
   const [desde,        setDesde]        = useState(HISTORY_DEFAULT_START);
   const [hasta,        setHasta]        = useState(TODAY);
   // Fechas del egreso, o de cuándo se cargó en la plataforma (para ver lo que se subió un día).
-  const [dateBy,       setDateBy]       = useState<"operacion" | "carga">("operacion");
-  useEffect(() => { onRangeChange(desde, hasta, dateBy); }, [desde, hasta, dateBy, onRangeChange]);
+  // Un día de carga en la plataforma: con él se ve todo lo que se subió ese día, sea cual sea la fecha del egreso,
+  // y el rango Desde/Hasta no se usa.
+  const [cargadoEl,    setCargadoEl]    = useState("");
+  const dateBy = cargadoEl ? "carga" : "operacion";
+  const rangeFrom = cargadoEl || desde;
+  const rangeTo = cargadoEl || hasta;
+  useEffect(() => { onRangeChange(rangeFrom, rangeTo, dateBy); }, [rangeFrom, rangeTo, dateBy, onRangeChange]);
   const [tipoFilter,   setTipoFilter]   = useState<Set<TipoEgreso>>(new Set());
   const [search,       setSearch]       = useState("");
   // Se espera a que dejen de escribir: la búsqueda revisa todo el historial en el servidor.
@@ -1206,7 +1211,7 @@ function FlatHistoryTable({ lotes, configs, cliente, onDeleteRows, onUpdateRow, 
     setExporting(true);
     setExportError("");
     try {
-      const query = new URLSearchParams({ client: cliente, from: desde, to: hasta, by: dateBy, limit: String(EGRESS_EXPORT_MAX_ROWS), export: "1" });
+      const query = new URLSearchParams({ client: cliente, from: rangeFrom, to: rangeTo, by: dateBy, limit: String(EGRESS_EXPORT_MAX_ROWS), export: "1" });
       if (search.trim().length >= 3) query.set("q", search.trim());
       const response = await fetch(`/api/local-db/egresos?${query}`);
       const data = (await response.json()) as { rows?: Record<string, unknown>[]; message?: string };
@@ -1231,7 +1236,7 @@ function FlatHistoryTable({ lotes, configs, cliente, onDeleteRows, onUpdateRow, 
       const url = URL.createObjectURL(new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = egressExportFileName(cliente, desde, hasta);
+      anchor.download = egressExportFileName(cliente, rangeFrom, rangeTo);
       anchor.click();
       URL.revokeObjectURL(url);
     } catch (error) {
@@ -1340,15 +1345,8 @@ function FlatHistoryTable({ lotes, configs, cliente, onDeleteRows, onUpdateRow, 
             <option value="month">Este mes</option><option value="lastMonth">Mes anterior</option>
           </select>
         </label>
-        <label className="text-xs">Fechas de
-          <select aria-label="Tipo de fecha" value={dateBy} onChange={(e) => setDateBy(e.target.value as "operacion" | "carga")}
-            title="Del egreso, o de cuándo se cargó en la plataforma (por ejemplo, todo lo que se subió hoy aunque sea de otros días)"
-            className="ml-2 h-9 rounded-lg border border-[#dbe4ef] bg-white px-2">
-            <option value="operacion">Egreso</option><option value="carga">Carga en la plataforma</option>
-          </select>
-        </label>
         {/* Date range */}
-        <div className="flex items-center gap-2">
+        <div className={`flex items-center gap-2 ${cargadoEl ? "opacity-40" : ""}`} title={cargadoEl ? "Con un día de carga elegido no se usan estas fechas" : undefined}>
           <label className={`${L} flex items-center gap-1.5`}>
             Desde
             <input type="date" value={desde} onChange={(e) => setDesde(e.target.value)}
@@ -1361,6 +1359,17 @@ function FlatHistoryTable({ lotes, configs, cliente, onDeleteRows, onUpdateRow, 
               className="h-9 rounded-lg border border-[#dbe4ef] bg-white px-2 text-xs normal-case outline-none focus:border-[#0b5bbb]" />
           </label>
         </div>
+
+        {/* Día de carga en la plataforma */}
+        <label className={`${L} flex items-center gap-1.5`} title="Todo lo que se cargó en la plataforma ese día, sea cual sea la fecha del egreso">
+          Cargado el
+          <input type="date" value={cargadoEl} max={TODAY} onChange={(e) => setCargadoEl(e.target.value)} aria-label="Cargado el"
+            className={`h-9 rounded-lg border bg-white px-2 text-xs normal-case outline-none focus:border-[#0b5bbb] ${cargadoEl ? "border-[#0b5bbb]" : "border-[#dbe4ef]"}`} />
+          {cargadoEl && (
+            <button type="button" onClick={() => setCargadoEl("")} aria-label="Quitar día de carga" title="Quitar"
+              className="grid h-6 w-6 place-items-center rounded text-[#5a6a82] hover:bg-[#edf4fc] hover:text-[#10233f]"><X size={12} /></button>
+          )}
+        </label>
 
         {/* Tipo multi-select */}
         <TipoFilterDropdown selected={tipoFilter} onChange={setTipoFilter} />
