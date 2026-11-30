@@ -5,7 +5,7 @@ import { ArrowRightLeft, Check, ChevronDown, ChevronLeft, ChevronRight, Columns3
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/domain/page-header";
 import { EgressBulkDeactivate, type EgressBatchOption } from "@/components/domain/egress-bulk-deactivate";
-import { EGRESS_EXPORT_MAX_ROWS, egressExportFileName, egressExportSheet } from "@/lib/egress-history-export";
+import { EGRESS_EXPORT_MAX_ROWS, displayDecimal, egressExportFileName, egressExportSheet } from "@/lib/egress-history-export";
 import { locateEgressData, repairMojibake, slashDate } from "@/lib/egress-file-layout";
 import { CredicoopTxtError, credicoopTxtRows, decodeTxt, isTxtFile } from "@/lib/credicoop-txt";
 import { egressSheetIndex, readEgressWorkbook } from "@/lib/egress-workbook";
@@ -198,7 +198,8 @@ async function readExcel(file: File, sheetIdx: number | null, startRow: number, 
 const DATE_PART_KEYS: Record<string, [number, number]> = { Dia: [8, 10], "Día": [8, 10], Mes: [5, 7], "Año": [0, 4], Anio: [0, 4] };
 export function rawCellValue(raw: Record<string, string | undefined>, key: string) {
   const value = raw[key];
-  if (value || !DATE_PART_KEYS[key]) return value ?? "";
+  if (value) return displayDecimal(value);
+  if (!DATE_PART_KEYS[key]) return value ?? "";
   const iso = /^\d{4}-\d{2}-\d{2}/.test(raw.fecha ?? "") ? String(raw.fecha) : "";
   if (!iso) return "";
   const [start, end] = DATE_PART_KEYS[key];

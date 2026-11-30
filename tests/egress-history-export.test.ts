@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { egressExportFileName, egressExportSheet } from "@/lib/egress-history-export";
+import { displayDecimal, egressExportFileName, egressExportSheet } from "@/lib/egress-history-export";
 
 const row = {
   cliente: "Pampa",
@@ -48,6 +48,13 @@ describe("exportación del historial de egresos", () => {
       ["C1", "2026-11-17", ""],
       ["C2", "2026-11-20", "2026-11-13"],
     ]);
+  });
+
+  it("en pantalla los importes con punto decimal se ven con coma", () => {
+    expect(displayDecimal("64590.889")).toBe("64.590,889");
+    expect(displayDecimal("921594.08")).toBe("921.594,08");
+    expect(displayDecimal("01702")).toBe("01702");
+    expect(displayDecimal("SYN158")).toBe("SYN158");
   });
 
   it("arma el nombre del archivo con el cliente y las fechas", () => {

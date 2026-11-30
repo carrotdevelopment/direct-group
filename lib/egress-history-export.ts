@@ -37,6 +37,14 @@ function decimalNumber(value: string): string | number {
   return /^-?\d+\.\d+$/.test(trimmed) ? Number(trimmed) : value;
 }
 
+// En pantalla, los mismos importes con punto decimal se muestran como en Argentina: 64590.889 → 64.590,889.
+export function displayDecimal(value: string) {
+  const number = decimalNumber(value);
+  return typeof number === "number"
+    ? new Intl.NumberFormat("es-AR", { maximumFractionDigits: 4 }).format(number)
+    : value;
+}
+
 const PLANILLA = " (planilla)";
 
 // Lo migrado de las planillas guardó algunos datos como "IdCliente (planilla)", "Provincia (planilla)", etc.; lo

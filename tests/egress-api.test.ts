@@ -3,8 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const services = vi.hoisted(() => ({
   auth: vi.fn(), appendGenericEgressRecords: vi.fn(), updateGenericEgress: vi.fn(),
   deactivateEgressScope: vi.fn(), softDeleteGenericEgresses: vi.fn(), previewEgressDeactivation: vi.fn(),
-  countGenericEgressRows: vi.fn(), readGenericEgressRows: vi.fn(),
+  countGenericEgressRows: vi.fn(), readGenericEgressRows: vi.fn(), findUsers: vi.fn(),
 }));
+vi.mock("@/server/lib/prisma", () => ({ prisma: { user: { findMany: services.findUsers } } }));
 vi.mock("@/auth", () => ({ auth: services.auth }));
 vi.mock("@/lib/generic-egress-db", () => ({
   ...services, DuplicateEgressImportError: class extends Error {}, getGenericEgressSummary: vi.fn(),
@@ -17,9 +18,17 @@ const request = (method: string, body: object) => new Request("http://localhost/
 beforeEach(() => {
   vi.resetAllMocks();
   services.auth.mockResolvedValue({ user: { id: "session-user", role: "ADMIN" } });
+  services.readGenericEgressRows.mockResolvedValue([]);
+  services.findUsers.mockResolvedValue([]);
 });
 
 describe("API de egresos", () => {
+  it("devuelve las filas como lista, con el nombre de quien cargó y modificó", async () => {
+    services.readGenericEgressRows.mockResolvedValue([{ "ID egreso": "1", "Cargado por": "u1", "Modificado por": "" }]);
+    services.findUsers.mockResolvedValue([{ id: "u1", name: "Mechi", email: "m@dg" }]);
+    const data = await (await GET(new Request("http://localhost/api/local-db/egresos?client=Amex"))).json();
+    expect(data.rows).toEqual([{ "ID egreso": "1", "Cargado por": "Mechi", "Modificado por": "" }]);
+  });
   it("no permite mutaciones sin sesión ni con rol de lectura", async () => {
     for (const session of [null, { user: { id: "reader", role: "LECTURA", moduleAccess: ["ventas"] } }]) {
       services.auth.mockResolvedValue(session);
