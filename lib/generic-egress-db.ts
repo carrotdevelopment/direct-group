@@ -421,6 +421,8 @@ function rowForUi(row: Awaited<ReturnType<typeof excelPostgres.egress.findFirst>
   return {
     ...currentPayload,
     "ID egreso": row.id.toString(),
+    // Código único del producto asociado al código cliente (se guarda con cada egreso).
+    "Código único": text(row.uniqueCode),
     "Cargado el": loadedAt(row.createdAt),
     "Cargado por": row.createdBy ?? "",
     "Modificado por": row.modifiedBy ?? "",

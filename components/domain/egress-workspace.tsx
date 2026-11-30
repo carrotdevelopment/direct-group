@@ -1111,7 +1111,9 @@ function FlatHistoryTable({ lotes, configs, cliente, onDeleteRows, onUpdateRow, 
     const datePartKeys = [m.fecha, m.fechaDia, m.fechaMes, m.fechaAno].filter(Boolean);
     const datePartSet  = new Set(datePartKeys);
     const otherRaw     = allRawKeys.filter((k) => !datePartSet.has(k));
-    return ["ID egreso", "cliente", "tipo", ...datePartKeys, "codigo", "desc", "cant", ...otherRaw.filter(k => k !== "ID egreso")];
+    // El código único va al lado del código cliente.
+    const unique       = otherRaw.includes("Código único") ? ["Código único"] : [];
+    return ["ID egreso", "cliente", "tipo", ...datePartKeys, "codigo", ...unique, "desc", "cant", ...otherRaw.filter(k => k !== "ID egreso" && k !== "Código único")];
   }, [allRawKeys, configs, cliente]);
 
   // Per-client persistence — reconcile saved list against current available keys
