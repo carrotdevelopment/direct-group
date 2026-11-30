@@ -406,9 +406,11 @@ function rowForUi(row: Awaited<ReturnType<typeof excelPostgres.egress.findFirst>
   if (mapping) {
     for (const field of Object.keys(current) as CanonicalEgressField[]) {
       const aliases = mapping[field] ?? [];
-      for (const alias of aliases) {
-        if (Object.hasOwn(currentPayload, alias)) currentPayload[alias] = current[field] ?? "";
-      }
+      // Solo se pisa la columna de la que salió el dato (la primera con valor, como al cargar): en Syngenta
+      // "IdCliente" y "Provincia" también son alias del código y del destino, pero traen su propio dato.
+      const source = aliases.find((alias) => Object.hasOwn(currentPayload, alias) && text(currentPayload[alias]))
+        ?? aliases.find((alias) => Object.hasOwn(currentPayload, alias));
+      if (source) currentPayload[source] = current[field] ?? "";
       // Egresos sin fila de Excel (cargados a mano, desde Pasajes o por script): se completa
       // la columna del perfil para que la grilla muestre fecha, código, producto y cantidad.
       if (aliases.length && !aliases.some((alias) => Object.hasOwn(currentPayload, alias))) {
