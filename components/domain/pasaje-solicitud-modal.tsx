@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowLeftRight, CheckCircle2, Download, FileSpreadsheet, Plus, X, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BatchDownloads, type PasajeBatch } from "@/components/domain/pasaje-batches";
@@ -454,15 +454,7 @@ export function PasajeSolicitudModal({
                   ))}
                 </datalist>
               ))}
-              {[...optionsByList].map(([id, options]) => (
-                <datalist key={id} id={id}>
-                  {options.map((option) => (
-                    <option key={`${option.client}|${option.clientCode}`} value={option.clientCode}>
-                      {[option.product || option.uniqueCode, option.client].join(" · ")}
-                    </option>
-                  ))}
-                </datalist>
-              ))}
+              {[...optionsByList].map(([id, options]) => <CodeDatalist key={id} id={id} options={options} />)}
             </div>
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex gap-2">
@@ -590,3 +582,17 @@ export function PasajeSolicitudModal({
     </div>
   );
 }
+
+// Las listas de códigos pueden tener miles de opciones; vienen del caché de la grilla con la misma referencia
+// mientras no cambien, así que no se vuelven a dibujar en cada tecla.
+const CodeDatalist = memo(function CodeDatalist({ id, options }: { id: string; options: ShipperCodeOption[] }) {
+  return (
+    <datalist id={id}>
+      {options.map((option) => (
+        <option key={`${option.client}|${option.clientCode}`} value={option.clientCode}>
+          {[option.product || option.uniqueCode, option.client].join(" · ")}
+        </option>
+      ))}
+    </datalist>
+  );
+});

@@ -280,15 +280,66 @@ export const gridShipperKey = (value: string) => value.trim().toLowerCase();
 
 // Códigos que se ofrecen para un lado según su shipper. En el destino, si ya se sabe el producto del origen,
 // solo los del mismo código único.
+// La grilla vuelve a pedir estas listas en cada tecla y por cada fila; con más de 11.000 códigos, filtrar y
+// ordenar todo cada vez la volvía lenta. Se calculan una vez por contexto (el componente lo memoiza mientras no
+// cambien los códigos ni los shippers).
+type GridCache = {
+  options: Map<string, ShipperCodeOption[]>;
+  byProduct: Map<string, ShipperCodeOption[]>;
+  byCode: Map<string, GridMapping[]> | null;
+  destinationShippers: Map<string, Pick<ShipperRecord, "code" | "clients">[]>;
+};
+const gridCaches = new WeakMap<GridContext, GridCache>();
+function gridCache(ctx: GridContext) {
+  let cache = gridCaches.get(ctx);
+  if (!cache) {
+    cache = { options: new Map(), byProduct: new Map(), byCode: null, destinationShippers: new Map() };
+    gridCaches.set(ctx, cache);
+  }
+  return cache;
+}
+
 export function gridCodeOptions(ctx: GridContext, side: "origen" | "destino", shipperCode: string, uniqueCode?: string) {
-  const options = shipperCodeOptions(ctx.shippers.get(gridShipperKey(shipperCode)), ctx.mappings, side, ctx.productName);
+  const cache = gridCache(ctx);
+  const key = `${side}|${gridShipperKey(shipperCode)}`;
+  let options = cache.options.get(key);
+  if (!options) {
+    options = shipperCodeOptions(ctx.shippers.get(gridShipperKey(shipperCode)), ctx.mappings, side, ctx.productName);
+    cache.options.set(key, options);
+  }
   if (!uniqueCode) return options;
-  return options.filter((option) => normalize(option.uniqueCode) === normalize(uniqueCode));
+  const productKey = `${key}|${normalize(uniqueCode)}`;
+  let filtered = cache.byProduct.get(productKey);
+  if (!filtered) {
+    filtered = options.filter((option) => normalize(option.uniqueCode) === normalize(uniqueCode));
+    cache.byProduct.set(productKey, filtered);
+  }
+  return filtered;
 }
 
 // Shippers que pueden recibir un producto: los que tienen algún código activo de ese código único.
 export function gridDestinationShippers(ctx: GridContext, uniqueCode: string) {
-  return [...ctx.shippers.values()].filter((shipper) => gridCodeOptions(ctx, "destino", shipper.code, uniqueCode).length > 0);
+  const cache = gridCache(ctx);
+  const key = normalize(uniqueCode);
+  let list = cache.destinationShippers.get(key);
+  if (!list) {
+    list = [...ctx.shippers.values()].filter((shipper) => gridCodeOptions(ctx, "destino", shipper.code, uniqueCode).length > 0);
+    cache.destinationShippers.set(key, list);
+  }
+  return list;
+}
+
+function mappingsForCode(ctx: GridContext, code: string) {
+  const cache = gridCache(ctx);
+  if (!cache.byCode) {
+    cache.byCode = new Map();
+    for (const mapping of ctx.mappings) {
+      const key = normalize(mapping.clientCode);
+      const list = cache.byCode.get(key);
+      if (list) list.push(mapping); else cache.byCode.set(key, [mapping]);
+    }
+  }
+  return cache.byCode.get(code) ?? [];
 }
 
 // Cliente y producto de un código de la grilla: primero entre los clientes del shipper; si no, el código
@@ -298,7 +349,7 @@ export function resolveGridCode(ctx: GridContext, side: "origen" | "destino", sh
   if (!code) return null;
   const fromShipper = gridCodeOptions(ctx, side, shipperCode).find((option) => normalize(option.clientCode) === code);
   if (fromShipper) return fromShipper;
-  const any = ctx.mappings.filter((m) => normalize(m.clientCode) === code && (side === "origen" || m.active));
+  const any = mappingsForCode(ctx, code).filter((m) => side === "origen" || m.active);
   if (!any.length || new Set(any.map((m) => normalize(m.uniqueCode))).size > 1) return null;
   return { client: any[0].client, clientCode: any[0].clientCode, uniqueCode: any[0].uniqueCode, product: ctx.productName(any[0].uniqueCode) };
 }
