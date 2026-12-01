@@ -312,17 +312,27 @@ export function autofillGridRow(ctx: GridContext, before: string[], after: strin
     next[destination.quantity] = next[origin.quantity];
   }
   const from = resolveGridCode(ctx, "origen", next[origin.shipper], next[origin.code]);
-  if ([origin.shipper, origin.code, destination.shipper].includes(col) && from && !next[destination.code].trim()) {
+  // El SKU nuevo se completa si está vacío o si era el del producto anterior (se cambió el SKU viejo).
+  const previousFrom = resolveGridCode(ctx, "origen", before[origin.shipper], before[origin.code]);
+  const previousTo = resolveGridCode(ctx, "destino", before[destination.shipper], before[destination.code]);
+  const destinationFollowed = !next[destination.code].trim()
+    || (col !== destination.code && !!previousFrom && !!previousTo && normalize(previousFrom.uniqueCode) === normalize(previousTo.uniqueCode));
+  if ([origin.shipper, origin.code, destination.shipper].includes(col) && from && destinationFollowed) {
     const same = gridCodeOptions(ctx, "destino", next[destination.shipper]).filter(
       (option) => normalize(option.uniqueCode) === normalize(from.uniqueCode),
     );
     if (same.length === 1) next[destination.code] = same[0].clientCode;
   }
+  // La descripción sigue al SKU: si se cambia el código, se pone la del nuevo. Solo se respeta una descripción
+  // escrita a mano (distinta de la que se había completado sola).
   for (const side of GRID_SIDES) {
-    if (next[side.description].trim() || !next[side.code].trim()) continue;
-    if (next[side.code] === before[side.code] && col !== side.shipper) continue;
+    if (!next[side.code].trim()) continue;
+    if (next[side.code] === before[side.code] && next[side.shipper] === before[side.shipper]) continue;
+    const previous = resolveGridCode(ctx, side.side, before[side.shipper], before[side.code]);
+    const description = next[side.description].trim();
+    if (description && description !== (previous?.product ?? "").trim()) continue;
     const resolved = resolveGridCode(ctx, side.side, next[side.shipper], next[side.code]);
-    if (resolved?.product) next[side.description] = resolved.product;
+    next[side.description] = resolved?.product ?? "";
   }
   return next;
 }

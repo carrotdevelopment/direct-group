@@ -182,6 +182,7 @@ describe("ayudas de la grilla de carga", () => {
       { client: "Amex", clientCode: "75-5030", uniqueCode: "U1", active: false },
       { client: "Macro", clientCode: "M-5030", uniqueCode: "U1", active: true },
       { client: "Macro", clientCode: "M-9999", uniqueCode: "U2", active: true },
+      { client: "Amex", clientCode: "75-9999", uniqueCode: "U2", active: true },
     ],
     productName: (code) => ({ U1: "Cortador", U2: "Licuadora" })[code] ?? "",
   };
@@ -193,6 +194,27 @@ describe("ayudas de la grilla de carga", () => {
     expect(after[3]).toBe("Cortador");
     expect(after[6]).toBe("M-5030");
     expect(after[7]).toBe("Cortador");
+  });
+
+  it("al cambiar el SKU viejo cambian la descripción y el SKU nuevo, salvo lo escrito a mano", () => {
+    const first = autofillGridRow(ctx, ["", "1315", "", "", "", "1955", "", "", ""], ["", "1315", "75-5030", "", "", "1955", "", "", ""], 2);
+    const changed = autofillGridRow(ctx, first, [...first.slice(0, 2), "75-9999", ...first.slice(3)], 2);
+    expect(changed[3]).toBe("Licuadora");
+    expect(changed[6]).toBe("M-9999");
+    expect(changed[7]).toBe("Licuadora");
+    const manual = [...first.slice(0, 3), "Cortador rojo", ...first.slice(4)];
+    const kept = autofillGridRow(ctx, manual, [...manual.slice(0, 2), "75-9999", ...manual.slice(3)], 2);
+    expect(kept[3]).toBe("Cortador rojo");
+    const unknown = autofillGridRow(ctx, first, [...first.slice(0, 2), "NO-EXISTE", ...first.slice(3)], 2);
+    expect(unknown[3]).toBe("");
+  });
+
+  it("al cambiar el SKU nuevo a mano no se toca el SKU viejo y cambia su descripción", () => {
+    const first = autofillGridRow(ctx, ["", "1315", "", "", "", "1955", "", "", ""], ["", "1315", "75-5030", "", "", "1955", "", "", ""], 2);
+    const changed = autofillGridRow(ctx, first, [...first.slice(0, 6), "M-9999", ...first.slice(7)], 6);
+    expect(changed[2]).toBe("75-5030");
+    expect(changed[3]).toBe("Cortador");
+    expect(changed[7]).toBe("Licuadora");
   });
 
   it("filtra el SKU nuevo por el producto del origen", () => {
