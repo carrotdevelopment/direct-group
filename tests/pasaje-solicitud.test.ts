@@ -85,6 +85,23 @@ describe("resolución de cada pasaje", () => {
     expect(different.messages.join(" ")).toContain("no son el mismo producto");
   });
 
+  it("productos distintos se cargan solo confirmando el cambio de producto con motivo", () => {
+    const [unconfirmed, shortReason, confirmed] = resolveSolicitud([
+      row({ toClientCode: "76-5099" }),
+      row({ toClientCode: "76-5099", productChangeReason: "ok" }),
+      row({ toClientCode: "76-5099", productChangeReason: "Aprobado por el banco con otro código" }),
+    ], codes, shippers);
+    expect(unconfirmed.status).toBe("error");
+    expect(unconfirmed.productChange).toMatchObject({ confirmed: false });
+    expect(shortReason.status).toBe("error");
+    expect(confirmed.status).toBe("warning");
+    expect(confirmed.productChange).toMatchObject({ confirmed: true });
+    expect(confirmed.messages.join(" ")).toContain("Cambio de producto confirmado");
+    expect(confirmed.messages.join(" ")).toContain("Aprobado por el banco con otro código");
+    // El pasaje queda con el código único del origen: es lo que egresa.
+    expect(confirmed.uniqueCode).toBe(unconfirmed.uniqueCode);
+  });
+
   it("avisa si la cantidad del origen y la del destino no coinciden, y exige cantidad positiva", () => {
     const [mismatch, zero] = resolveSolicitud([row({ toQuantity: 4 }), row({ fromQuantity: 0, toQuantity: 0 })], codes, shippers);
     expect(mismatch).toMatchObject({ status: "warning", quantity: 5 });

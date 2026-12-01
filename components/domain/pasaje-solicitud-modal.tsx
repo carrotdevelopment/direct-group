@@ -14,6 +14,7 @@ import {
   gridProductMismatch,
   gridShipperKey,
   parseSolicitudSheet,
+  PRODUCT_CHANGE_MIN_REASON,
   resolveGridCode,
   type GridContext,
   type ResolvedRow,
@@ -249,6 +250,8 @@ export function PasajeSolicitudModal({
   const [rows, setRows] = useState<SolicitudRow[]>([]);
   const [duplicateFile, setDuplicateFile] = useState<{ fileName: string | null; createdBy: string; createdAt: string } | null>(null);
   const [preview, setPreview] = useState<ResolvedRow[]>([]);
+  // Cambios de producto confirmados en la revisión: fila → motivo (vacío = tildado pero sin motivo todavía).
+  const [productChanges, setProductChanges] = useState<Record<number, string>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<CreateResult | null>(null);
@@ -266,6 +269,8 @@ export function PasajeSolicitudModal({
     }));
     // Un cambio en la grilla deja de ser el archivo subido tal cual.
     setFileHash("");
+    // Las confirmaciones de cambio de producto son por fila: si se edita la grilla, se vuelven a confirmar.
+    setProductChanges({});
   }
 
   async function onFile(event: React.ChangeEvent<HTMLInputElement>) {
@@ -274,6 +279,7 @@ export function PasajeSolicitudModal({
     if (!file) return;
     setError("");
     setPreview([]);
+    setProductChanges({});
     try {
       const XLSX = await import("xlsx");
       const buffer = await file.arrayBuffer();
@@ -302,9 +308,9 @@ export function PasajeSolicitudModal({
     return used.length ? parseSolicitudSheet([REQUEST_HEADER, ...used], 0) : [];
   }
 
-  async function validate() {
+  async function validate(changes = productChanges) {
     setError("");
-    const parsed = gridRows();
+    const parsed = gridRows().map((row) => (changes[row.row]?.trim() ? { ...row, productChangeReason: changes[row.row].trim() } : row));
     if (parsed.length === 0) return setError("Completá al menos una fila: shipper, SKU y cantidad del origen y del destino.");
     setLoading(true);
     try {
@@ -555,6 +561,21 @@ export function PasajeSolicitudModal({
                       </td>
                       <td className="px-3 py-2 text-right font-bold tabular-nums">{row.quantity ?? "—"}</td>
                       <td className="max-w-[340px] px-3 py-2">
+                        {row.productChange && (
+                          <ProductChangeConfirm row={row} reason={productChanges[row.row]} disabled={loading}
+                            onChange={(reason) => setProductChanges((current) => {
+                              const next = { ...current };
+                              if (reason === undefined) delete next[row.row]; else next[row.row] = reason;
+                              return next;
+                            })}
+                            onConfirm={() => void validate()}
+                            onCancel={() => {
+                              const next = { ...productChanges };
+                              delete next[row.row];
+                              setProductChanges(next);
+                              void validate(next);
+                            }} />
+                        )}
                         <div className="flex items-start gap-1.5">
                           {row.status === "ok" && <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-[#23783a]" />}
                           {row.status === "warning" && <AlertTriangle size={14} className="mt-0.5 shrink-0 text-[#985b00]" />}
@@ -596,3 +617,40 @@ const CodeDatalist = memo(function CodeDatalist({ id, options }: { id: string; o
     </datalist>
   );
 });
+
+// Origen y destino con distinto código único: para cargarlo hay que tildar que es un cambio de producto
+// aprobado y escribir el motivo. Queda en el aviso del pasaje, que ve quien lo aprueba.
+function ProductChangeConfirm({ row, reason, disabled, onChange, onConfirm, onCancel }: {
+  row: ResolvedRow; reason: string | undefined; disabled: boolean;
+  onChange: (reason: string | undefined) => void; onConfirm: () => void; onCancel: () => void;
+}) {
+  const change = row.productChange;
+  if (!change) return null;
+  if (change.confirmed) {
+    return (
+      <div className="mb-1.5 flex items-center gap-2 text-[11px] font-bold text-[#985b00]">
+        Cambio de producto confirmado
+        <button type="button" disabled={disabled} onClick={onCancel} className="underline">Deshacer</button>
+      </div>
+    );
+  }
+  const checked = reason !== undefined;
+  const ready = (reason ?? "").trim().length >= PRODUCT_CHANGE_MIN_REASON;
+  return (
+    <div className="mb-1.5 rounded-lg border border-[#f0c8c5] bg-white p-2 text-[11px]">
+      <label className="flex items-center gap-1.5 font-bold text-[#10233f]">
+        <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked ? "" : undefined)} />
+        Es un cambio de producto aprobado ({change.from} → {change.to})
+      </label>
+      {checked && (
+        <div className="mt-1.5 flex gap-1.5">
+          <input autoFocus value={reason} onChange={(event) => onChange(event.target.value)} maxLength={300}
+            placeholder="Motivo (ej.: el banco aprobó el producto como LUNA039X)"
+            className="h-7 min-w-0 flex-1 rounded border border-[#cfd9e6] px-2" />
+          <button type="button" disabled={disabled || !ready} onClick={onConfirm}
+            className="h-7 rounded bg-[#0b5bbb] px-2 font-bold text-white disabled:opacity-40">Confirmar</button>
+        </div>
+      )}
+    </div>
+  );
+}

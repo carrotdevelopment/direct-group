@@ -19,7 +19,13 @@ export type SolicitudRow = {
   toClientCode: string;
   toDescription: string;
   toQuantity: number | null;
+  // Origen y destino con distinto código único: solo se carga si quien lo pide confirma que es un cambio de
+  // producto aprobado (por ejemplo, el banco aprobó el producto con otro código) y escribe el motivo.
+  productChangeReason?: string;
 };
+
+// Motivo mínimo para confirmar un cambio de producto (que no alcance con un espacio o una letra).
+export const PRODUCT_CHANGE_MIN_REASON = 5;
 
 export type ClientCodeRecord = { client: string; clientCode: string; uniqueCode: string; active: boolean; voided: boolean };
 export type ShipperRecord = { code: string; name: string; clients: string[]; active: boolean };
@@ -31,6 +37,8 @@ export type ResolvedRow = SolicitudRow & {
   toClient: string | null;
   uniqueCode: string | null;
   quantity: number | null;
+  // Origen y destino son productos distintos: confirmado (con motivo) o esperando la confirmación.
+  productChange?: { from: string; to: string; confirmed: boolean } | null;
 };
 
 const normalize = (value: unknown) =>
@@ -149,9 +157,14 @@ export function resolveSolicitud(rows: SolicitudRow[], codeList: ClientCodeRecor
     const to = resolveSide("destino", row.toClientCode, row.toShipper, codes, shippers, warnings);
     if ("error" in from) errors.push(from.error);
     if ("error" in to) errors.push(to.error);
+    let productChange: ResolvedRow["productChange"] = null;
     if ("uniqueCode" in from && "uniqueCode" in to) {
       if (normalize(from.uniqueCode) !== normalize(to.uniqueCode)) {
-        errors.push(`El origen (${row.fromClientCode} = ${from.uniqueCode}) y el destino (${row.toClientCode} = ${to.uniqueCode}) no son el mismo producto.`);
+        const reason = (row.productChangeReason ?? "").trim();
+        const confirmed = reason.length >= PRODUCT_CHANGE_MIN_REASON;
+        productChange = { from: from.uniqueCode, to: to.uniqueCode, confirmed };
+        if (confirmed) warnings.push(`Cambio de producto confirmado: ${row.fromClientCode} (${from.uniqueCode}) pasa a ${row.toClientCode} (${to.uniqueCode}). Motivo: ${reason}.`);
+        else errors.push(`El origen (${row.fromClientCode} = ${from.uniqueCode}) y el destino (${row.toClientCode} = ${to.uniqueCode}) no son el mismo producto. Si es un cambio de producto aprobado, confirmalo con el motivo.`);
       } else if (normalize(from.client) === normalize(to.client) && normalize(row.fromClientCode) === normalize(row.toClientCode)) {
         errors.push("El origen y el destino son el mismo código cliente.");
       }
@@ -172,6 +185,7 @@ export function resolveSolicitud(rows: SolicitudRow[], codeList: ClientCodeRecor
       toClient: "client" in to ? to.client : null,
       uniqueCode: "uniqueCode" in from ? from.uniqueCode : "uniqueCode" in to ? to.uniqueCode : null,
       quantity: quantity && quantity > 0 ? quantity : null,
+      productChange,
     };
   });
 }

@@ -28,6 +28,7 @@ function sanitizeRows(input: unknown): SolicitudRow[] {
       toClientCode: text(row.toClientCode),
       toDescription: text(row.toDescription),
       toQuantity: quantity(row.toQuantity),
+      productChangeReason: text(row.productChangeReason, 300),
     };
   });
 }
@@ -120,7 +121,8 @@ export async function createSolicitud(input: unknown, fileName: unknown, fileHas
     toClientCode: row.toClientCode,
     uniqueCode: row.uniqueCode as string,
     product: (productName.get(normalize(row.uniqueCode)) || row.fromDescription || row.toDescription || "").slice(0, 255) || null,
-    comments: null,
+    // El motivo del cambio de producto queda en el egreso y el ingreso, y el aviso lo ve quien aprueba.
+    comments: row.productChange?.confirmed ? `Cambio de producto ${row.productChange.from} → ${row.productChange.to}: ${row.productChangeReason}`.slice(0, 500) : null,
     quantity: row.quantity as number,
     createdBy: actor.name,
     requestDate: toDate(row.requestDate),
