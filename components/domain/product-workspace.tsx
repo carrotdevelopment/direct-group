@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/domain/page-header";
+import { MasterChangesButton } from "@/components/domain/master-changes-button";
 import { SummaryStrip } from "@/components/domain/summary-strip";
 import { normalizeForDuplicateCheck } from "@/lib/normalize";
 import { PRODUCT_BULK_HEADERS, productBulkRowsFromSheet } from "@/lib/product-bulk-file";
@@ -949,6 +950,7 @@ export function ProductWorkspace() {
   return (
     <>
       <PageHeader title="Catálogo de productos" />
+      <div className="mb-3 flex justify-end"><MasterChangesButton entity="producto" /></div>
       <SummaryStrip
         items={[
           {

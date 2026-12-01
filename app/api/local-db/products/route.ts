@@ -8,6 +8,8 @@ import {
   type ExcelProduct,
 } from "@/lib/local-excel-db";
 import { usesPostgres } from "@/lib/data-source";
+import { diffMasterRows, PRODUCT_LOG_FIELDS } from "@/lib/master-change-diff";
+import { recordMasterChanges } from "@/lib/master-change-log";
 import {
   readProductsFromPostgres,
   writeProductsToPostgres,
@@ -37,7 +39,9 @@ export async function PUT(request: Request) {
   try {
     validateProductCodes(products);
     if (usesPostgres()) {
+      const before = await readProductsFromPostgres();
       const saved = await writeProductsToPostgres(products);
+      await recordMasterChanges("producto", diffMasterRows(before, saved, (product) => product.code, PRODUCT_LOG_FIELDS));
       return NextResponse.json({ products: saved, source: "postgresql" });
     }
     validateProductCodes(products, readProductsFromExcel());

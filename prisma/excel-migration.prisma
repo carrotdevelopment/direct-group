@@ -886,3 +886,20 @@ model EgressProductChange {
   @@index([egressId])
   @@map("egresos_cambios_producto")
 }
+
+// Quién crea, cambia o borra productos y códigos cliente (ver lib/master-change-log.ts).
+model MasterChange {
+  id        BigInt   @id @default(autoincrement())
+  entity    String   @map("entidad") @db.VarChar(30)
+  key       String   @map("clave") @db.VarChar(255)
+  action    String   @map("accion") @db.VarChar(10)
+  fields    String[] @default([]) @map("campos")
+  before    Json?    @map("antes")
+  after     Json?    @map("despues")
+  userId    String?  @map("usuario_id") @db.VarChar(255)
+  user      String   @map("usuario") @db.VarChar(255)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([entity, createdAt(sort: Desc)], map: "cambios_maestros_entidad_fecha_idx")
+  @@map("cambios_maestros")
+}

@@ -2,11 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   access: vi.fn(), postgres: vi.fn(), readExcel: vi.fn(), writeExcel: vi.fn(),
-  readPostgres: vi.fn(), writePostgres: vi.fn(),
+  readPostgres: vi.fn(), writePostgres: vi.fn(), record: vi.fn(),
 }));
 vi.mock("@/server/lib/access", () => ({ checkApiAccess: mocks.access }));
 vi.mock("@/lib/data-source", () => ({ usesPostgres: mocks.postgres }));
 vi.mock("@/lib/local-excel-db", () => ({ readProductsFromExcel: mocks.readExcel, writeProductsToExcel: mocks.writeExcel }));
+vi.mock("@/lib/master-change-log", () => ({ recordMasterChanges: mocks.record }));
 vi.mock("@/lib/postgres-replica-db", () => ({ readProductsFromPostgres: mocks.readPostgres, writeProductsToPostgres: mocks.writePostgres }));
 import { PUT } from "@/app/api/local-db/products/route";
 import { DuplicateProductCodeError } from "@/lib/product-uniqueness";
@@ -37,9 +38,12 @@ describe("products API", () => {
 
   it("returns canonical saved IDs and reports transactional conflicts", async () => {
     mocks.postgres.mockReturnValue(true);
+    mocks.readPostgres.mockResolvedValue([]);
     mocks.writePostgres.mockResolvedValue([{ id: "42", code: "ABC" }]);
     expect(await (await PUT(request([{ id: "temporary", code: "ABC" }]))).json())
       .toMatchObject({ products: [{ id: "42", code: "ABC" }] });
+    // Queda registrado quién dio de alta el producto.
+    expect(mocks.record).toHaveBeenCalledWith("producto", [expect.objectContaining({ action: "alta", key: "ABC" })]);
     mocks.writePostgres.mockRejectedValue(new DuplicateProductCodeError("Duplicado"));
     expect((await PUT(request([{ id: "temporary", code: "ABC" }]))).status).toBe(409);
   });

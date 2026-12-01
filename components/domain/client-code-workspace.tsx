@@ -11,6 +11,7 @@ import {
 import { ClipboardPaste } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/domain/page-header";
+import { MasterChangesButton } from "@/components/domain/master-changes-button";
 import { CODE_TYPE_LABEL, CODE_TYPES, type CodeType, usesCodeType } from "@/lib/code-type";
 import { inClientScope, useClientScope } from "@/lib/use-client-scope";
 
@@ -1017,6 +1018,7 @@ export function ClientCodeWorkspace() {
       )}
 
       <PageHeader title="Asignación de códigos" />
+      <div className="mb-3 flex justify-end"><MasterChangesButton entity="codigo_cliente" /></div>
 
       <section className="card mb-4 overflow-hidden">
         <div className="border-b border-[#dbe4ef] bg-[#edf4fc] px-5 py-4">

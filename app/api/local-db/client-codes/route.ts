@@ -8,6 +8,8 @@ import {
 } from "@/lib/local-excel-db";
 import { usesPostgres } from "@/lib/data-source";
 import { auth } from "@/auth";
+import { clientCodeLogKey, CLIENT_CODE_LOG_FIELDS, diffMasterRows } from "@/lib/master-change-diff";
+import { recordMasterChanges } from "@/lib/master-change-log";
 import { isCodeType, usesCodeType, type CodeType } from "@/lib/code-type";
 import { saveCodeTypes } from "@/lib/code-type-db";
 import {
@@ -43,7 +45,9 @@ export async function PUT(request: Request) {
   const keepOthers = async (read: () => ExcelClientCodeMapping[] | Promise<ExcelClientCodeMapping[]>) =>
     scope === null ? incoming : [...(await read()).filter((mapping) => !inClientScope(scope, mapping.client)), ...incoming];
   if (usesPostgres()) {
-    const saved = await writeClientCodesToPostgres(await keepOthers(() => readClientCodesFromPostgres()));
+    const before = await readClientCodesFromPostgres();
+    const saved = await writeClientCodesToPostgres(await keepOthers(() => before));
+    await recordMasterChanges("codigo_cliente", diffMasterRows(before, saved, clientCodeLogKey, CLIENT_CODE_LOG_FIELDS));
     const typed = body.codeTypes;
     const typedClient = String(typed?.client ?? "").trim();
     if (typed && usesCodeType(typedClient) && inClientScope(scope, typedClient) && isCodeType(typed.type)
