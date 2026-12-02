@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/domain/page-header";
 import { EgressBulkDeactivate, batchOptionLabel, type EgressBatchOption } from "@/components/domain/egress-bulk-deactivate";
 import { EGRESS_EXPORT_MAX_ROWS, displayDecimal, egressExportFileName, egressExportSheet } from "@/lib/egress-history-export";
+import { billingExportFileName, billingExportSheet, hasBillingExport } from "@/lib/egress-billing-export";
 import { locateEgressData, repairMojibake, slashDate } from "@/lib/egress-file-layout";
 import { CredicoopTxtError, credicoopTxtRows, decodeTxt, isTxtFile } from "@/lib/credicoop-txt";
 import { egressSheetIndex, readEgressWorkbook } from "@/lib/egress-workbook";
@@ -1209,7 +1210,8 @@ function FlatHistoryTable({ lotes, configs, cliente, batch, batchLabel, onClearB
   const pageRows = filtered.slice(page * EGRESS_PAGE, (page + 1) * EGRESS_PAGE);
 
   // Se vuelve a pedir el rango al servidor porque la grilla carga como máximo 5.000 filas.
-  async function exportHistory() {
+  // "billing": el formato de la planilla de facturación del cliente, solo con los canjes.
+  async function exportHistory(format: "full" | "billing" = "full") {
     setExporting(true);
     setExportError("");
     try {
@@ -1219,13 +1221,17 @@ function FlatHistoryTable({ lotes, configs, cliente, batch, batchLabel, onClearB
       const response = await fetch(`/api/local-db/egresos?${query}`);
       const data = (await response.json()) as { rows?: Record<string, unknown>[]; message?: string };
       if (!response.ok) throw new Error(data.message || "No se pudo leer el historial de egresos.");
-      const rows = applyFilters(flatten(excelRowsToLotes(data.rows ?? [], cliente)));
-      if (rows.length === 0) throw new Error("No hay filas para exportar con estos filtros.");
-      const sheetData = egressExportSheet(
-        rows.map((row) => ({ ...row, tipoLabel: TIPO_LABELS[row.tipo] })),
-        // Todas las columnas del archivo: primero las visibles en su orden, después las ocultas.
-        [...visibleCols, ...allDisplayKeys.filter((key) => !visibleCols.includes(key))].map((key) => ({ key, label: colLabel(key) })),
-      );
+      const filteredRows = applyFilters(flatten(excelRowsToLotes(data.rows ?? [], cliente)));
+      const rows = format === "billing" ? filteredRows.filter((row) => row.tipo === "CANJE") : filteredRows;
+      if (rows.length === 0) throw new Error(format === "billing" ? "No hay canjes para exportar con estos filtros." : "No hay filas para exportar con estos filtros.");
+      const exportRows = rows.map((row) => ({ ...row, tipoLabel: TIPO_LABELS[row.tipo] }));
+      const sheetData = format === "billing"
+        ? billingExportSheet(cliente, exportRows) ?? []
+        : egressExportSheet(
+            exportRows,
+            // Todas las columnas del archivo: primero las visibles en su orden, después las ocultas.
+            [...visibleCols, ...allDisplayKeys.filter((key) => !visibleCols.includes(key))].map((key) => ({ key, label: colLabel(key) })),
+          );
       const XLSX = await import("xlsx");
       const workbook = XLSX.utils.book_new();
       const sheet = XLSX.utils.aoa_to_sheet(sheetData);
@@ -1239,7 +1245,7 @@ function FlatHistoryTable({ lotes, configs, cliente, batch, batchLabel, onClearB
       const url = URL.createObjectURL(new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = egressExportFileName(cliente, rangeFrom, rangeTo);
+      anchor.download = format === "billing" ? billingExportFileName(cliente, rangeFrom, rangeTo) : egressExportFileName(cliente, rangeFrom, rangeTo);
       anchor.click();
       URL.revokeObjectURL(url);
     } catch (error) {
@@ -1409,6 +1415,14 @@ function FlatHistoryTable({ lotes, configs, cliente, batch, batchLabel, onClearB
           <Download size={12} />
           {exporting ? "Exportando…" : "Exportar Excel"}
         </button>
+        {hasBillingExport(cliente) && (
+          <button type="button" disabled={exporting || !desde || !hasta} onClick={() => void exportHistory("billing")}
+            title="Descarga los canjes de las fechas y filtros elegidos con las columnas, los títulos y el orden de la planilla de facturación"
+            className="flex items-center gap-1.5 rounded-md border border-[#dbe4ef] bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#5a6a82] hover:border-[#0b5bbb] hover:text-[#0b5bbb] disabled:cursor-not-allowed disabled:opacity-50">
+            <Download size={12} />
+            Exportar para facturar
+          </button>
+        )}
         <div className="relative" ref={colPickerRef}>
           <button type="button" onClick={() => setColPickerOpen((o) => !o)}
             className="flex items-center gap-1.5 rounded-md border border-[#dbe4ef] bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#5a6a82] hover:border-[#0b5bbb] hover:text-[#0b5bbb]">
