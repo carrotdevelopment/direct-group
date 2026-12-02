@@ -142,7 +142,23 @@ function resolveSide(
   return { client: chosen.client, uniqueCode: chosen.uniqueCode };
 }
 
-export function resolveSolicitud(rows: SolicitudRow[], codeList: ClientCodeRecord[], shipperList: ShipperRecord[]): ResolvedRow[] {
+// Fecha de solicitud razonable: un error de tipeo ("01-12-200126") la mandaba al 2001 y el pasaje no salía en
+// la exportación por fechas para Urbano.
+export const REQUEST_DATE_MAX_DAYS_BACK = 90;
+export const REQUEST_DATE_MAX_DAYS_AHEAD = 30;
+export function requestDateProblem(requestDate: string | null, today = new Date()) {
+  if (!requestDate) return null;
+  const day = Date.parse(`${requestDate}T12:00:00Z`);
+  const now = Date.parse(`${today.toISOString().slice(0, 10)}T12:00:00Z`);
+  const days = Math.round((day - now) / 86_400_000);
+  const [year, month, date] = requestDate.split("-");
+  const shown = `${date}/${month}/${year}`;
+  if (days < -REQUEST_DATE_MAX_DAYS_BACK) return `La fecha de solicitud ${shown} es de hace más de ${REQUEST_DATE_MAX_DAYS_BACK} días: revisala.`;
+  if (days > REQUEST_DATE_MAX_DAYS_AHEAD) return `La fecha de solicitud ${shown} es de más de ${REQUEST_DATE_MAX_DAYS_AHEAD} días en el futuro: revisala.`;
+  return null;
+}
+
+export function resolveSolicitud(rows: SolicitudRow[], codeList: ClientCodeRecord[], shipperList: ShipperRecord[], today = new Date()): ResolvedRow[] {
   const codes = new Map<string, ClientCodeRecord[]>();
   for (const code of codeList) {
     const key = normalize(code.clientCode);
@@ -169,6 +185,8 @@ export function resolveSolicitud(rows: SolicitudRow[], codeList: ClientCodeRecor
         errors.push("El origen y el destino son el mismo código cliente.");
       }
     }
+    const dateProblem = requestDateProblem(row.requestDate, today);
+    if (dateProblem) errors.push(dateProblem);
     const quantity = row.fromQuantity ?? row.toQuantity;
     if (!quantity || quantity <= 0) errors.push("La cantidad tiene que ser mayor a cero.");
     else if (row.toQuantity !== null && row.fromQuantity !== null && row.toQuantity !== row.fromQuantity) {

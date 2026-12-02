@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { markDuplicates, parseSolicitudSheet, resolveSolicitud, shipperCodeOptions, autofillGridRow, gridCodeOptions, gridProductMismatch, type GridContext, type ClientCodeRecord, type ShipperRecord } from "@/lib/pasaje-solicitud";
 
 const header = ["FECHA", "SH", "SKU VIEJO", "DESCRIPCION", "CANT ", "", "SH", "SKU NUEVO", "DESCRIPCION", "CANT", "", "COSTO $"];
@@ -37,6 +37,9 @@ const row = (overrides: Partial<ReturnType<typeof parseSolicitudSheet>[number]>)
   row: 10, requestDate: "2026-10-01", fromShipper: "1258", fromClientCode: "DG99-3184", fromDescription: "", fromQuantity: 5,
   toShipper: "1315", toClientCode: "76-5026", toDescription: "", toQuantity: 5, ...overrides,
 });
+// Las fechas de los ejemplos son de octubre de 2026: se fija "hoy" para que el control de fecha no dependa del día.
+beforeAll(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-02T12:00:00Z")); });
+afterAll(() => { vi.useRealTimers(); });
 const sameClientRow = { fromShipper: "1315", fromClientCode: "75-5030", toShipper: "1315", toClientCode: "76-5030" };
 
 describe("lectura de la solicitud de pasaje a Urbano", () => {
@@ -83,6 +86,14 @@ describe("resolución de cada pasaje", () => {
     expect(missing.messages[0]).toContain("OFED-6247");
     expect(inactive.messages.join(" ")).toContain("no está vigente");
     expect(different.messages.join(" ")).toContain("no son el mismo producto");
+  });
+
+  it("marca como error una fecha de solicitud mal tipeada (otro año) o muy en el futuro", () => {
+    const [typo, future, ok] = resolveSolicitud([row({ requestDate: "2001-12-01" }), row({ requestDate: "2026-12-15" }), row({})], codes, shippers);
+    expect(typo.status).toBe("error");
+    expect(typo.messages.join(" ")).toContain("01/12/2001");
+    expect(future.status).toBe("error");
+    expect(ok.status).not.toBe("error");
   });
 
   it("productos distintos se cargan solo confirmando el cambio de producto con motivo", () => {
