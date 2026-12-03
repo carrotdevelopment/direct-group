@@ -1,5 +1,5 @@
 import { auth } from "@/auth";
-import { checkApiAccess, currentClientScope } from "@/server/lib/access";
+import { checkApiAccess, currentClientViewScope } from "@/server/lib/access";
 import { filterByClientScope } from "@/lib/client-scope";
 import { NextResponse } from "next/server";
 import {
@@ -32,7 +32,7 @@ export async function GET(request: Request) {
   const loadId = params.get("load");
   if (loadId && !UUID.test(loadId)) return NextResponse.json({ message: "La carga no existe." }, { status: 404 });
   if (loadId) {
-    const scope = await currentClientScope();
+    const scope = await currentClientViewScope();
     return NextResponse.json({ items: filterByClientScope(scope, await urbanoStockItems(loadId), (item) => item.client) });
   }
   return NextResponse.json({ loads: await listUrbanoStockLoads(), portalConfigured: !!(urbanoApiConfig() || urbanoPortalConfig()) });

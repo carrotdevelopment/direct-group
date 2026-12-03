@@ -1,4 +1,4 @@
-import { checkApiAccess, clientForbidden, currentClientScope } from "@/server/lib/access";
+import { checkApiAccess, clientForbidden, currentClientScope, currentClientViewScope } from "@/server/lib/access";
 import { filterByClientScope, inClientScope } from "@/lib/client-scope";
 import { NextResponse } from "next/server";
 import {
@@ -22,7 +22,7 @@ export const runtime = "nodejs";
 export async function GET() {
   const denied = await checkApiAccess(["clientes"], false);
   if (denied) return denied;
-  const scope = await currentClientScope();
+  const scope = await currentClientViewScope();
   const mappings = usesPostgres()
     ? await readClientCodesFromPostgres()
     : readClientCodesFromExcel();

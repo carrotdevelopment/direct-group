@@ -1,4 +1,4 @@
-import { checkApiAccess, currentClientScope } from "@/server/lib/access";
+import { checkApiAccess, currentClientViewScope } from "@/server/lib/access";
 import { inClientScope } from "@/lib/client-scope";
 ﻿import { NextResponse } from "next/server";
 import {
@@ -126,7 +126,7 @@ function latestCostByCode(
 export async function GET(request: Request) {
   const denied = await checkApiAccess(["stock"], false);
   if (denied) return denied;
-  const scope = await currentClientScope();
+  const scope = await currentClientViewScope();
   const url = new URL(request.url);
   const client = url.searchParams.get("client") || "";
   const today = new Date();

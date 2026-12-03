@@ -258,11 +258,26 @@ describe("pasajes sin destino que ya existían", () => {
     expect(db.incomes).toEqual([expect.objectContaining({ client: "Umiles", clientCode: "DG-1", quantity: 10, deliveredQuantity: 0, transferOrigin: "Pampa" })]);
   });
 
-  it("no acepta un destino con otro código único ni el mismo cliente del origen", async () => {
+  it("no acepta un destino con otro código único ni el mismo código cliente del origen", async () => {
     const id = await sinDestino();
     await expect(setPasajeDestination(id, "Amex", "AM-1", receiver)).rejects.toThrow("código único 30433");
-    await expect(setPasajeDestination(id, "Pampa", "76-5030", receiver)).rejects.toThrow("mismo cliente");
+    await expect(setPasajeDestination(id, "Pampa", "76-5030", receiver)).rejects.toThrow("mismo código cliente");
     expect(db.pasajes[0]).toMatchObject({ status: "no_destination" });
+  });
+
+  it("Pampa y Amex pueden elegir como destino otro código cliente del mismo cliente", async () => {
+    db.clientCodes.push(code("Pampa", "76-5099", "30433"));
+    const id = await sinDestino();
+    await setPasajeDestination(id, "Pampa", "76-5099", receiver);
+    expect(db.pasajes[0]).toMatchObject({ status: "pending", fromClient: "Pampa", toClient: "Pampa", toClientCode: "76-5099" });
+  });
+
+  it("los demás clientes no pueden elegir su propio cliente como destino", async () => {
+    db.clientCodes.push(code("Umiles", "DG-2", "30433"));
+    const id = await sinDestino();
+    db.pasajes[0].fromClient = "Umiles";
+    db.pasajes[0].fromClientCode = "DG-1";
+    await expect(setPasajeDestination(id, "Umiles", "DG-2", receiver)).rejects.toThrow("mismo cliente que el origen");
   });
 
   it("cualquiera lo puede cancelar y el stock vuelve al origen", async () => {

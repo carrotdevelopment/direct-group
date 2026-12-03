@@ -1,6 +1,8 @@
-// Qué clientes puede ver cada usuario fuera de Pasajes: el administrador ve todos; el resto, solo los
-// clientes que tiene asignados en Permisos (los mismos de Pasajes). Quien tiene "ver todos los pasajes"
-// no amplía esto: ese permiso vale solo dentro de Pasajes.
+// Dos alcances distintos:
+// - Ver (clientViewScopeFor): cualquier usuario conectado ve los datos de todos los clientes.
+// - Operar (clientScopeFor): el administrador opera con todos; el resto, solo con los clientes que tiene
+//   asignados en Permisos (los mismos de Pasajes). Cargar, editar y borrar datos de un cliente sigue
+//   dependiendo de esta asignación. El permiso "ver todos los pasajes" vale solo dentro de Pasajes.
 
 // null = sin restricción; una lista (puede estar vacía) = solo esos clientes.
 export type ClientScope = string[] | null;
@@ -16,6 +18,12 @@ function canonical(value: unknown) {
     .toLowerCase();
 }
 
+// Alcance de lectura: todos los clientes para cualquier usuario conectado; ninguno si no hay sesión.
+export function clientViewScopeFor(user: ScopeUser): ClientScope {
+  return user ? null : [];
+}
+
+// Alcance de escritura: los clientes con los que puede operar.
 export function clientScopeFor(user: ScopeUser): ClientScope {
   if (user?.role === "ADMIN") return null;
   return [...new Set((user?.pasajeClients ?? []).map((client) => client.trim()).filter(Boolean))];

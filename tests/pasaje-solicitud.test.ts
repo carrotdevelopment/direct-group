@@ -126,10 +126,36 @@ describe("resolución de cada pasaje", () => {
 });
 
 describe("cambios de código del mismo cliente y duplicados", () => {
+  // Credicoop no hace pasajes a sí mismo: con dos códigos del mismo producto es un cambio de código.
+  const credicoopCodes = [...codes, code("Credicoop", "CRE-1", "cre-sku", false), code("Credicoop", "CRE-2", "cre-sku")];
+  const credicoopRow = { fromShipper: "1247", fromClientCode: "CRE-1", toShipper: "1247", toClientCode: "CRE-2" };
+
   it("un pasaje dentro del mismo cliente es un cambio de código y no se carga acá", () => {
-    const [result] = resolveSolicitud([row(sameClientRow)], codes, shippers);
+    const [result] = resolveSolicitud([row(credicoopRow)], credicoopCodes, shippers);
     expect(result.status).toBe("excluded");
-    expect(result.messages[0]).toContain("Cambio de código del mismo cliente (Pampa)");
+    expect(result.messages[0]).toContain("Cambio de código del mismo cliente (Credicoop)");
+  });
+
+  it("Pampa puede hacer un pasaje hacia el mismo cliente, con otro código cliente", () => {
+    const [result] = resolveSolicitud([row(sameClientRow)], codes, shippers);
+    expect(result.status).not.toBe("excluded");
+    expect(result.status).not.toBe("error");
+    expect(result.fromClient).toBe("Pampa");
+    expect(result.toClient).toBe("Pampa");
+  });
+
+  it("Amex puede hacer un pasaje hacia el mismo cliente, con otro código cliente", () => {
+    const amexCodes = [...codes, code("Amex", "DG99-1", "amex-sku", false), code("Amex", "OFED-1", "amex-sku")];
+    const [result] = resolveSolicitud([row({ fromShipper: "1258", fromClientCode: "DG99-1", toShipper: "1258", toClientCode: "OFED-1" })], amexCodes, shippers);
+    expect(result.status).not.toBe("excluded");
+    expect(result.status).not.toBe("error");
+    expect(result.toClient).toBe("Amex");
+  });
+
+  it("aun en Pampa y Amex, el mismo código cliente de origen y destino es un error", () => {
+    const [result] = resolveSolicitud([row({ ...sameClientRow, fromClientCode: "76-5030", toClientCode: "76-5030" })], codes, shippers);
+    expect(result.status).toBe("error");
+    expect(result.messages.join(" ")).toContain("mismo código cliente");
   });
 
   it("un pasaje del mismo cliente con cantidad inválida sigue siendo un error", () => {

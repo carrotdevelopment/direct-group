@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clientScopeFor, filterByClientScope, inClientScope, restrictRequestedClients } from "@/lib/client-scope";
+import { clientScopeFor, clientViewScopeFor, filterByClientScope, inClientScope, restrictRequestedClients } from "@/lib/client-scope";
 
 describe("clientScopeFor", () => {
   it("el administrador ve todos los clientes", () => {
@@ -14,6 +14,23 @@ describe("clientScopeFor", () => {
     expect(clientScopeFor({ role: "VENDEDOR", pasajeClients: [] })).toEqual([]);
     expect(clientScopeFor({ role: "VENDEDOR" })).toEqual([]);
     expect(clientScopeFor(undefined)).toEqual([]);
+  });
+});
+
+describe("clientViewScopeFor", () => {
+  it("cualquier usuario conectado ve los datos de todos los clientes", () => {
+    expect(clientViewScopeFor({ role: "ADMIN", pasajeClients: [] })).toBeNull();
+    expect(clientViewScopeFor({ role: "VENDEDOR", pasajeClients: ["Amex"] })).toBeNull();
+    expect(clientViewScopeFor({ role: "LECTURA" })).toBeNull();
+  });
+
+  it("sin sesión no ve ningún cliente", () => {
+    expect(clientViewScopeFor(undefined)).toEqual([]);
+    expect(clientViewScopeFor(null)).toEqual([]);
+  });
+
+  it("ver todos no amplía con qué clientes puede operar", () => {
+    expect(clientScopeFor({ role: "VENDEDOR", pasajeClients: ["Amex"] })).toEqual(["Amex"]);
   });
 });
 

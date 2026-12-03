@@ -2,7 +2,7 @@ import "server-only";
 import { z } from "zod";
 import type Anthropic from "@anthropic-ai/sdk";
 import { hasModule, type AccessUser } from "@/lib/module-access";
-import { clientScopeFor, inClientScope, NO_CLIENT } from "@/lib/client-scope";
+import { clientScopeFor, clientViewScopeFor, inClientScope, NO_CLIENT } from "@/lib/client-scope";
 import { excelPostgres } from "@/lib/excel-postgres-client";
 import { readPricesFromPostgres, readProductsFromPostgres } from "@/lib/postgres-replica-db";
 import { GET as stockGET } from "@/app/api/local-db/stock/route";
@@ -79,8 +79,10 @@ const SCREENS = [
 ];
 
 export function assistantTools(user: AccessUser & { pasajeClients?: string[] }) {
-  // Fuera de Pasajes cada usuario ve solo los clientes que tiene asignados; el asistente igual.
+  // Todos los usuarios consultan los datos de cualquier cliente. Sin cliente en la pregunta, el asistente
+  // toma por defecto los clientes asignados al usuario.
   const scope = clientScopeFor(user);
+  const viewScope = clientViewScopeFor(user);
   const noAccess = () => new Error("No tenés acceso a los datos de ese cliente.");
   const all = [
     tool({
@@ -99,7 +101,7 @@ export function assistantTools(user: AccessUser & { pasajeClients?: string[] }) 
         busqueda: z.string().optional().describe("Texto para filtrar por código de cliente, código único o nombre del producto."),
       }),
       run: async ({ cliente, busqueda }) => {
-        if (cliente?.trim() && !inClientScope(scope, cliente)) throw noAccess();
+        if (cliente?.trim() && !inClientScope(viewScope, cliente)) throw noAccess();
         const clientList = async () => ((await callRoute(stockGET, "/api/local-db/stock", { clients: "1" })).clients as string[]) ?? [];
         // Con una búsqueda y sin cliente, quien ve solo algunos clientes obtiene el producto de todos los suyos.
         if (!cliente?.trim() && !(scope !== null && busqueda?.trim())) return { clientes: await clientList() };
@@ -177,7 +179,7 @@ export function assistantTools(user: AccessUser & { pasajeClients?: string[] }) 
         busqueda: z.string().optional().describe("Código de cliente, código único o producto."),
       }),
       run: async ({ cliente, desde, hasta, busqueda }) => {
-        if (cliente?.trim() && !inClientScope(scope, cliente)) throw noAccess();
+        if (cliente?.trim() && !inClientScope(viewScope, cliente)) throw noAccess();
         const allowed = scope === null ? [] : scope.map((name) => ({ client: { equals: name, mode: "insensitive" as const } }));
         const groups = await excelPostgres.egress.groupBy({
           by: ["client", "operation", "clientCode", "uniqueCode", "product"],

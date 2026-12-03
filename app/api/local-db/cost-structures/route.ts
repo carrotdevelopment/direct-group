@@ -1,4 +1,4 @@
-import { checkApiAccess, currentClientScope } from "@/server/lib/access";
+import { checkApiAccess, currentClientScope, currentClientViewScope } from "@/server/lib/access";
 import { inClientScope } from "@/lib/client-scope";
 ﻿import { NextResponse } from "next/server";
 import {
@@ -70,11 +70,11 @@ function periodLabel(year: number, month: number) {
 }
 
 // La estructura de costos se guarda por cliente: se acepta cualquier cliente activo de Clientes.
-async function costClientName(client: string) {
+// Consultarla es para todos; cargarla, cambiarla o borrarla, solo con los clientes asignados.
+async function costClientName(client: string, write = false) {
   const wanted = canonicalClient(client);
   if (!wanted) return null;
-  // Quien ve solo algunos clientes no puede consultar ni cargar la estructura de los demás.
-  if (!inClientScope(await currentClientScope(), client)) return null;
+  if (!inClientScope(write ? await currentClientScope() : await currentClientViewScope(), client)) return null;
   const clients = await readClientsFromPostgres();
   return clients.find((item) => item.active !== false && canonicalClient(item.name) === wanted)?.name ?? null;
 }
@@ -425,7 +425,7 @@ export async function PUT(request: Request) {
   const year = Number(body.year || now.getFullYear());
   const rows = body.rows || [];
 
-  const clientName = await costClientName(client);
+  const clientName = await costClientName(client, true);
   if (!clientName) {
     return NextResponse.json(
       { ok: false, message: "Cliente inválido." },
@@ -536,7 +536,7 @@ export async function PATCH(request: Request) {
     pvcWithVat?: number;
   };
 
-  const patchClientName = await costClientName(body.client || "");
+  const patchClientName = await costClientName(body.client || "", true);
   if (!patchClientName) {
     return NextResponse.json({ ok: false, message: "Cliente inválido." }, { status: 400 });
   }
@@ -624,7 +624,7 @@ export async function DELETE(request: Request) {
   const uniqueCode = url.searchParams.get("uniqueCode") || "";
   const period = url.searchParams.get("period") || "";
 
-  const deleteClientName = await costClientName(client);
+  const deleteClientName = await costClientName(client, true);
   if (!deleteClientName) {
     return NextResponse.json({ ok: false, message: "Cliente inválido." }, { status: 400 });
   }
