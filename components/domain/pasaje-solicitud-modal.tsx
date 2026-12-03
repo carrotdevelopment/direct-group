@@ -42,6 +42,16 @@ const COLUMNS = [
   { label: "Cant.", width: "w-[56px]", placeholder: "" },
 ];
 
+// Fecha de hoy (Argentina) como dd/mm/aaaa: se sugiere en gris en la columna Fecha, que vacía toma la de hoy.
+function todayPlaceholder() {
+  return new Intl.DateTimeFormat("es-AR", {
+    timeZone: "America/Argentina/Buenos_Aires",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(new Date());
+}
+
 type GridRow = string[];
 type Mapping = { client: string; clientCode: string; uniqueCode: string; active: boolean };
 type Shipper = { code: string; name: string; clients: string[] };
@@ -410,7 +420,7 @@ export function PasajeSolicitudModal({
                             title={warning || undefined}
                             aria-invalid={warning ? true : undefined}
                             inputMode={col === 4 || col === 8 ? "numeric" : undefined}
-                            placeholder={rowIndex === 0 ? COLUMNS[col].placeholder : ""}
+                            placeholder={col === 0 ? todayPlaceholder() : rowIndex === 0 ? COLUMNS[col].placeholder : ""}
                             onChange={(event) => editCell(rowIndex, col, event.target.value)}
                             onPaste={(event) => {
                               const text = event.clipboardData.getData("text");
