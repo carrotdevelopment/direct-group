@@ -1,4 +1,4 @@
-import { checkApiAccess, clientForbidden, currentClientScope } from "@/server/lib/access";
+import { checkApiAccess, clientForbidden, currentClientScope, currentClientViewScope } from "@/server/lib/access";
 import { filterByClientScope, inClientScope } from "@/lib/client-scope";
 import { NextResponse } from "next/server";
 import { egressSchemas, type EgressClient } from "@/lib/operation-excel-db";
@@ -20,7 +20,7 @@ export async function GET() {
   const denied = await checkApiAccess(["ventas"], false);
   if (denied) return denied;
   const profiles = usesPostgres() ? await seedAndReadEgressProfiles() : defaultEgressProfiles();
-  return NextResponse.json({ profiles: filterByClientScope(await currentClientScope(), profiles, (profile) => profile.client) });
+  return NextResponse.json({ profiles: filterByClientScope(await currentClientViewScope(), profiles, (profile) => profile.client) });
 }
 
 export async function PUT(request: Request) {

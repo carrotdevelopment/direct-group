@@ -4,6 +4,7 @@ import { excelPostgres } from "@/lib/excel-postgres-client";
 import { invalidateIncomeGroups } from "@/lib/postgres-operation-db";
 import { tangoPasajeOperations, tangoWindowStart } from "@/lib/pasaje-tango-match";
 import { availableStockForCodes } from "@/lib/pasaje-stock-db";
+import { allowsSameClientPasaje } from "@/lib/pasaje-same-client";
 import { canApprovePasaje, canCancelPasaje, canReceivePasaje, canSeePasaje, type PasajeActor } from "@/lib/module-access";
 
 export class PasajeAjusteError extends Error {
@@ -463,7 +464,10 @@ export async function setPasajeDestination(id: string, toClient: string, toClien
     if (pasaje.status !== NO_DESTINATION && !canSeePasaje(actor, pasaje)) {
       throw new PasajeAjusteError("No tenés asignado ninguno de los clientes de este pasaje.", 403);
     }
-    if (client.toLowerCase() === pasaje.fromClient.toLowerCase()) throw new PasajeAjusteError("El destino no puede ser el mismo cliente que el origen.");
+    if (client.toLowerCase() === pasaje.fromClient.toLowerCase()) {
+      if (!allowsSameClientPasaje(client)) throw new PasajeAjusteError("El destino no puede ser el mismo cliente que el origen.");
+      if (code.toLowerCase() === pasaje.fromClientCode.toLowerCase()) throw new PasajeAjusteError("El origen y el destino no pueden ser el mismo código cliente.");
+    }
     const mapping = await tx.excelClientCode.findFirst({
       where: { client: { equals: client, mode: "insensitive" }, clientCode: { equals: code, mode: "insensitive" }, active: true, voidedAt: null },
     });

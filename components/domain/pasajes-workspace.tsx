@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowRightLeft, Check, ChevronDown, FileSpreadsheet, MapPin, Pencil, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { readDraft, saveDraft } from "@/lib/browser-draft";
+import { allowsSameClientPasaje } from "@/lib/pasaje-same-client";
 import { PasajeSolicitudModal } from "@/components/domain/pasaje-solicitud-modal";
 import { PasajeBatchesSection, PasajeRangeExport, type PasajeBatch } from "@/components/domain/pasaje-batches";
 
@@ -169,10 +170,17 @@ export function PasajesWorkspace({
     }
   }
 
-  // Códigos de otros clientes con el mismo código único que el origen: a esos puede ir el pasaje.
+  // Códigos de otros clientes con el mismo código único que el origen: a esos puede ir el pasaje. Pampa y Amex
+  // también pueden mandarse a sí mismos, con otro código cliente.
   const destinationOptions = (p: Pasaje) =>
     mappings
-      .filter((m) => m.active && m.uniqueCode.toLowerCase() === p.uniqueCode.toLowerCase() && m.client.toLowerCase() !== p.fromClient.toLowerCase())
+      .filter(
+        (m) =>
+          m.active &&
+          m.uniqueCode.toLowerCase() === p.uniqueCode.toLowerCase() &&
+          (m.client.toLowerCase() !== p.fromClient.toLowerCase() ||
+            (allowsSameClientPasaje(p.fromClient) && m.clientCode.toLowerCase() !== p.fromClientCode.toLowerCase())),
+      )
       .sort((a, b) => a.client.localeCompare(b.client, "es") || a.clientCode.localeCompare(b.clientCode, "es", { numeric: true }));
 
   const destinationPicker = (p: Pasaje, label: string) => (

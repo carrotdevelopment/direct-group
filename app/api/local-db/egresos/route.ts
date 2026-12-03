@@ -1,4 +1,4 @@
-import { checkApiAccess, clientForbidden, currentClientScope } from "@/server/lib/access";
+import { checkApiAccess, clientForbidden, currentClientScope, currentClientViewScope } from "@/server/lib/access";
 import { filterByClientScope, inClientScope } from "@/lib/client-scope";
 import { NextResponse } from "next/server";
 import { createHash } from "node:crypto";
@@ -38,7 +38,7 @@ export async function GET(request: Request) {
   if (denied) return denied;
   const url = new URL(request.url);
   const client = url.searchParams.get("client") || "";
-  const scope = await currentClientScope();
+  const scope = await currentClientViewScope();
   if (client && !inClientScope(scope, client)) return clientForbidden();
   const from = url.searchParams.get("from") || undefined;
   const to = url.searchParams.get("to") || undefined;

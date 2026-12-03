@@ -1,4 +1,4 @@
-import { checkApiAccess, clientForbidden, currentClientScope } from "@/server/lib/access";
+import { checkApiAccess, clientForbidden, currentClientScope, currentClientViewScope } from "@/server/lib/access";
 import { filterByClientScope, inClientScope } from "@/lib/client-scope";
 import { NextResponse } from "next/server";
 import {
@@ -38,7 +38,7 @@ export async function GET() {
     ratesByClient[key].push(item);
   }
 
-  const scope = await currentClientScope();
+  const scope = await currentClientViewScope();
   const result = filterByClientScope(scope, clients, (client) => client.name).map((client) => {
     const allItems = (ratesByClient[client.id] ?? []).sort((a, b) =>
       b.effectiveFrom.localeCompare(a.effectiveFrom),

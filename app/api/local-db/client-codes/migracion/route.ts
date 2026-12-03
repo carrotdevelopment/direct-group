@@ -1,4 +1,4 @@
-import { checkApiAccess, clientForbidden, currentClientScope, currentPasajeActor } from "@/server/lib/access";
+import { checkApiAccess, clientForbidden, currentClientScope, currentPasajeActor, currentClientViewScope } from "@/server/lib/access";
 import { filterByClientScope, inClientScope } from "@/lib/client-scope";
 import { NextResponse } from "next/server";
 import {
@@ -14,7 +14,7 @@ export const runtime = "nodejs";
 export async function GET() {
   const denied = await checkApiAccess(["clientes"], false);
   if (denied) return denied;
-  return NextResponse.json({ migrations: filterByClientScope(await currentClientScope(), await listClientCodeMigrations(), (migration) => migration.client) });
+  return NextResponse.json({ migrations: filterByClientScope(await currentClientViewScope(), await listClientCodeMigrations(), (migration) => migration.client) });
 }
 
 // Con preview=true valida y muestra el stock que se va a pasar; con onlyStock=true pasa el stock de un

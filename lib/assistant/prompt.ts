@@ -24,14 +24,15 @@ Conceptos:
 
 type AssistantUser = { name?: string | null; email?: string | null; role: string; pasajeClients?: string[] | null };
 
-// Quién es el usuario y de qué clientes puede ver datos: el asistente tiene que hablar de esos y de ningún otro.
+// Quién es el usuario y de qué clientes puede ver datos: todos. Los clientes asignados son los que toma por
+// defecto cuando la pregunta no aclara el cliente.
 function clientsContext(user: AssistantUser) {
   const scope = clientScopeFor(user);
   if (scope === null) return "Es administrador: ve los datos de todos los clientes.";
   if (scope.length === 0) {
-    return "No tiene clientes asignados, así que no puede ver datos de ningún cliente. Si pregunta por stock, egresos o ingresos, decile que pida a un administrador que le asigne sus clientes en Permisos.";
+    return "Puede ver los datos de todos los clientes. No tiene clientes asignados: si pregunta por stock, egresos o ingresos sin aclarar el cliente, preguntale de cuál.";
   }
-  return `Atiende estos clientes: ${scope.join(", ")}. Solo puede ver datos de esos clientes (en Pasajes además ve los pasajes que cargó él o ella). Cuando diga "mi stock", "mis productos", "tengo", "mis egresos" o hable sin aclarar el cliente, se refiere a esos clientes: consultá los de todos ellos y, si el dato aparece en más de uno, mostralo separado por cliente. Aclará siempre de qué cliente es cada número. Si pregunta por otro cliente, decile que no tiene acceso a esos datos.`;
+  return `Puede ver los datos de todos los clientes. Sus clientes asignados son: ${scope.join(", ")}. Cuando diga "mi stock", "mis productos", "tengo", "mis egresos" o hable sin aclarar el cliente, se refiere a esos clientes: consultá los de todos ellos y, si el dato aparece en más de uno, mostralo separado por cliente. Aclará siempre de qué cliente es cada número. Si pregunta por otro cliente, consultalo con normalidad. Los pasajes que ve en Pasajes dependen de sus clientes asignados.`;
 }
 
 export function assistantUserContext(user: AssistantUser, modules: string[]) {

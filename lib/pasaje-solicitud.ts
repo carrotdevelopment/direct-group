@@ -6,7 +6,10 @@
 // código cliente decide cuando el shipper corresponde a más de un cliente. Si el código es de otro
 // cliente que el del shipper, se usa el dueño del código y la fila queda con aviso. Las filas donde
 // origen y destino son del mismo cliente son cambios de código del mismo producto: no se cargan como
-// pasajes (status "excluded"), se hacen desde otra sección.
+// pasajes (status "excluded"), se hacen desde otra sección. Pampa y Amex son la excepción: ahí un pasaje al
+// mismo cliente (con otro código cliente) es un pasaje común.
+
+import { allowsSameClientPasaje } from "@/lib/pasaje-same-client";
 
 export type SolicitudRow = {
   row: number;
@@ -192,7 +195,8 @@ export function resolveSolicitud(rows: SolicitudRow[], codeList: ClientCodeRecor
     else if (row.toQuantity !== null && row.fromQuantity !== null && row.toQuantity !== row.fromQuantity) {
       warnings.push(`La cantidad del origen (${row.fromQuantity}) y la del destino (${row.toQuantity}) no coinciden: se solicita ${row.fromQuantity}.`);
     }
-    const sameClient = !errors.length && "client" in from && "client" in to && normalize(from.client) === normalize(to.client);
+    const sameClient =
+      !errors.length && "client" in from && "client" in to && normalize(from.client) === normalize(to.client) && !allowsSameClientPasaje(from.client);
     return {
       ...row,
       status: errors.length ? "error" : sameClient ? "excluded" : warnings.length ? "warning" : "ok",

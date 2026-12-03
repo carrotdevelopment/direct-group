@@ -1,4 +1,4 @@
-import { checkApiAccess, currentClientScope } from "@/server/lib/access";
+import { checkApiAccess, currentClientViewScope } from "@/server/lib/access";
 import { restrictRequestedClients } from "@/lib/client-scope";
 import { NextResponse } from "next/server";
 import {
@@ -16,7 +16,7 @@ export async function GET(request: Request) {
   const denied = await checkApiAccess(["compras"], false);
   if (denied) return denied;
   const url = new URL(request.url);
-  const scope = await currentClientScope();
+  const scope = await currentClientViewScope();
   const clients = restrictRequestedClients(scope, url.searchParams.getAll("client").filter(Boolean));
   const operation = url.searchParams.get("operation") || undefined;
   const status = url.searchParams.get("status") || undefined;

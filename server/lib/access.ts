@@ -1,7 +1,7 @@
 import "server-only";
 import { auth } from "@/auth";
 import { hasModule, PASAJES_ALL } from "@/lib/module-access";
-import { clientScopeFor, type ClientScope } from "@/lib/client-scope";
+import { clientScopeFor, clientViewScopeFor, type ClientScope } from "@/lib/client-scope";
 import { NextResponse } from "next/server";
 import { redirect } from "next/navigation";
 
@@ -29,10 +29,16 @@ export async function checkApiAccess(modules: string[], write = false) {
   return null;
 }
 
-// Clientes cuyos datos puede ver el usuario fuera de Pasajes (null = todos). Se lee de la base en cada
-// pedido, así un cambio en Permisos vale enseguida.
+// Clientes con los que puede operar el usuario (cargar, editar, borrar; null = todos). Se lee de la base
+// en cada pedido, así un cambio en Permisos vale enseguida.
 export async function currentClientScope(): Promise<ClientScope> {
   return clientScopeFor((await auth())?.user);
+}
+
+// Clientes cuyos datos puede consultar el usuario: todos, para cualquier usuario conectado. Se usa solo en
+// lecturas; las operaciones siguen validando con currentClientScope.
+export async function currentClientViewScope(): Promise<ClientScope> {
+  return clientViewScopeFor((await auth())?.user);
 }
 
 export function clientForbidden() {
