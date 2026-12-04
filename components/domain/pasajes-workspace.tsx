@@ -655,8 +655,10 @@ function SearchSelect({
   const [query, setQuery] = useState("");
   const selected = options.find((option) => option.value === value);
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return (q ? options.filter((option) => option.label.toLowerCase().includes(q)) : options).slice(0, 100);
+    // Sin distinguir tildes: "lampara" encuentra "Lámpara".
+    const plain = (value: string) => value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+    const q = plain(query.trim());
+    return (q ? options.filter((option) => plain(option.label).includes(q)) : options).slice(0, 100);
   }, [options, query]);
 
   return (
@@ -823,6 +825,8 @@ const selectClass =
   "mt-2 h-11 w-full rounded-xl border border-[#dbe4ef] bg-white px-3 text-xs normal-case font-normal outline-none focus:border-[#7da4d3] disabled:bg-[#f2f5f9]";
 
 type PasajeDraft = {
+  // "1" si el destino tiene el mismo producto con otro código único.
+  otherUniqueCode: string;
   sku: string;
   fromClient: string;
   fromClientCode: string;
@@ -833,6 +837,7 @@ type PasajeDraft = {
 };
 
 const emptyDraft: PasajeDraft = {
+  otherUniqueCode: "",
   sku: "",
   fromClient: "",
   fromClientCode: "",
@@ -859,7 +864,9 @@ function codesFor(pool: Mapping[], client: string) {
 
 function validateDraft(draft: PasajeDraft, mappings: Mapping[], allowedClients: string[] | null) {
   if (!draft.sku) return "Elegí el código único del producto.";
-  const { forSku, fromPool } = optionsForSku(mappings, draft.sku, allowedClients);
+  const { forSku: sameProduct, fromPool } = optionsForSku(mappings, draft.sku, allowedClients);
+  // Con "otro código único" el destino puede ser cualquier código activo.
+  const forSku = draft.otherUniqueCode ? mappings.filter((m) => m.active && m.uniqueCode) : sameProduct;
   if (!draft.fromClient || !draft.fromClientCode) return "Elegí el cliente origen y su código cliente.";
   if (!fromPool.some((m) => sameText(m.client, draft.fromClient) && sameText(m.clientCode, draft.fromClientCode))) {
     return "El origen no tiene ese código único asignado o no está entre tus clientes.";
@@ -934,15 +941,26 @@ function PasajeModal({
   );
   const { forSku } = optionsForSku(mappings, draft.sku, allowedClients);
   const isOriginCode = (client: string, code: string) => sameText(client, draft.fromClient) && sameText(code, draft.fromClientCode);
-  const destinations = forSku.filter((m) => !isOriginCode(m.client, m.clientCode));
-  const toClients = distinct(destinations.map((m) => m.client));
+  // Mismo producto cargado con otro código único: del otro lado aparecen todos los clientes y SKU activos.
+  const otherUniqueCode = draft.otherUniqueCode === "1";
+  const destinations = (otherUniqueCode ? activeMappings : forSku).filter((m) => !isOriginCode(m.client, m.clientCode));
+  const toClients = distinct(destinations.map((m) => m.client)).sort((a, b) => a.localeCompare(b, "es"));
   const toCodes = codesFor(destinations, draft.toClient);
   const productName = draft.sku ? productByCode.get(draft.sku.toLowerCase()) : undefined;
+  const toMapping = draft.toClient && draft.toClientCode ? activeMappings.find((m) => sameText(m.client, draft.toClient) && sameText(m.clientCode, draft.toClientCode)) : undefined;
+  const toOtherSku = !!toMapping && !!draft.sku && !sameText(toMapping.uniqueCode, draft.sku) ? toMapping.uniqueCode : null;
+  // Con otro código único se busca entre todos los SKU del cliente destino, por código o producto.
+  const otherToOptions = otherUniqueCode
+    ? destinations
+        .filter((m) => sameText(m.client, draft.toClient))
+        .sort((a, b) => a.clientCode.localeCompare(b.clientCode, "es", { numeric: true }))
+        .map((m) => ({ value: m.clientCode, label: `${m.clientCode} · ${productByCode.get(m.uniqueCode.toLowerCase()) ?? ""} (${m.uniqueCode})` }))
+    : [];
 
   // Stock de cada SKU nuevo posible del cliente destino: sirve para elegir cuando el cliente tiene más de un
   // código para el mismo producto (por ejemplo Amex, con DG99 y OFED).
   const [destinationStock, setDestinationStock] = useState<Record<string, number>>({});
-  const toCodesKey = draft.toClient ? `${draft.toClient}|${toCodes.join(",")}` : "";
+  const toCodesKey = draft.toClient && !otherUniqueCode ? `${draft.toClient}|${toCodes.join(",")}` : "";
   useEffect(() => {
     if (!toCodesKey) return;
     const [client, list] = toCodesKey.split("|");
@@ -990,6 +1008,7 @@ function PasajeModal({
     event.preventDefault();
     const problem = validateDraft(draft, mappings, allowedClients);
     if (problem) return setError(problem);
+    if (toOtherSku && !window.confirm(`${draft.fromClientCode} (${draft.sku}) y ${draft.toClientCode} (${toOtherSku}) tienen códigos únicos distintos. ¿Confirmás que es el mismo producto?`)) return;
     if (shortage && !window.confirm(`${draft.fromClientCode} tiene ${stock.available} disponibles y se piden ${requested}. ¿Generar el pasaje igual?`)) return;
     setError("");
     setSubmitting(true);
@@ -1005,6 +1024,7 @@ function PasajeModal({
           uniqueCode: draft.sku,
           quantity: Number(draft.quantity),
           comments: draft.comments,
+          otherUniqueCode: !!toOtherSku,
         }),
       });
       const data = await response.json();
@@ -1056,6 +1076,20 @@ function PasajeModal({
               {draft.sku}
             </div>
           )}
+          {draft.sku && (
+            <label className="flex items-start gap-2 text-[11px] font-bold text-[#334b6b]">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={otherUniqueCode}
+                onChange={(event) => setDraft({ ...draft, otherUniqueCode: event.target.checked ? "1" : "", toClient: "", toClientCode: "" })}
+              />
+              <span>
+                El destino tiene este producto con otro código único
+                <span className="block font-semibold text-[#5a6a82]">Para productos cargados dos veces, por ejemplo LUNA039V y LUNA039X.</span>
+              </span>
+            </label>
+          )}
           <div className="grid gap-3 sm:grid-cols-2">
             <ChoiceDropdown
               label="Cliente destino"
@@ -1065,6 +1099,16 @@ function PasajeModal({
               onChange={chooseToClient}
               placeholder={draft.sku ? "Elegí un cliente" : "Primero elegí el SKU origen"}
             />
+            {otherUniqueCode ? (
+              <SearchSelect
+                label="SKU nuevo"
+                value={draft.toClientCode}
+                options={otherToOptions}
+                disabled={!draft.toClient}
+                onChange={(code) => setDraft({ ...draft, toClientCode: code })}
+                placeholder={draft.toClient ? "Buscá por SKU o producto" : "Primero elegí el cliente"}
+              />
+            ) : (
             <ChoiceDropdown
               label="SKU nuevo"
               value={draft.toClientCode}
@@ -1084,8 +1128,18 @@ function PasajeModal({
                 ) : null
               }
             />
+            )}
           </div>
-          {draft.sku && toClients.length === 0 && (
+          {toOtherSku && (
+            <div className="flex items-start gap-2 rounded-xl bg-[#fff0d9] px-4 py-3 text-xs font-bold text-[#985b00]">
+              <AlertTriangle size={15} className="mt-0.5 shrink-0" />
+              <span>
+                Códigos únicos distintos: sale {draft.fromClientCode} ({draft.sku}{productName ? ` · ${productName}` : ""}) y entra {draft.toClientCode} ({toOtherSku}
+                {productByCode.get(toOtherSku.toLowerCase()) ? ` · ${productByCode.get(toOtherSku.toLowerCase())}` : ""}). Revisá que sea el mismo producto: queda anotado en el comentario del pasaje.
+              </span>
+            </div>
+          )}
+          {draft.sku && !otherUniqueCode && toClients.length === 0 && (
             <p className="text-[11px] font-bold text-[#985b00]">
               Ningún otro cliente tiene este producto asignado: para pasarlo hay que cargar su código cliente en Códigos
               cliente.

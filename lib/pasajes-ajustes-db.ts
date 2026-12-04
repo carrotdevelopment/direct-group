@@ -22,8 +22,11 @@ function normalizeCode(value: string) {
 }
 
 // El código único identifica el producto: un pasaje solo tiene sentido si el código cliente origen y el
-// destino tienen ese mismo producto asignado en Códigos Cliente. La pantalla ya filtra por esto.
-async function assertSharedUniqueCode(fromClientCode: string, toClientCode: string, uniqueCode: string) {
+// destino tienen ese mismo producto asignado en Códigos Cliente. La pantalla ya filtra por esto. Hay productos
+// que están cargados dos veces con códigos únicos distintos (por ejemplo LUNA039V en Credicoop y LUNA039X en
+// Pampa): si quien carga confirma que es el mismo producto (otherUniqueCode), se acepta y se devuelve el código
+// único del destino para dejarlo anotado.
+async function assertSharedUniqueCode(fromClientCode: string, toClientCode: string, uniqueCode: string, otherUniqueCode = false) {
   const [fromMapping, toMapping] = await Promise.all([
     excelPostgres.excelClientCode.findFirst({ where: { clientCode: { equals: fromClientCode, mode: "insensitive" }, active: true } }),
     excelPostgres.excelClientCode.findFirst({ where: { clientCode: { equals: toClientCode, mode: "insensitive" }, active: true } }),
@@ -31,9 +34,15 @@ async function assertSharedUniqueCode(fromClientCode: string, toClientCode: stri
   if (!fromMapping || normalizeCode(text(fromMapping.uniqueCode)) !== normalizeCode(uniqueCode)) {
     throw new PasajeAjusteError("El código cliente origen no tiene asignado ese código único.");
   }
-  if (!toMapping || normalizeCode(text(toMapping.uniqueCode)) !== normalizeCode(uniqueCode)) {
-    throw new PasajeAjusteError("El código cliente destino no tiene asignado ese código único.");
+  if (!toMapping || !text(toMapping.uniqueCode)) {
+    throw new PasajeAjusteError("El código cliente destino no está activo en Códigos cliente.");
   }
+  const toUniqueCode = text(toMapping.uniqueCode);
+  if (normalizeCode(toUniqueCode) === normalizeCode(uniqueCode)) return null;
+  if (!otherUniqueCode) {
+    throw new PasajeAjusteError(`El código cliente destino tiene otro código único (${toUniqueCode}). Si es el mismo producto con otro código, marcalo así al cargar el pasaje.`);
+  }
+  return toUniqueCode;
 }
 
 export type PasajeInput = {
@@ -45,6 +54,8 @@ export type PasajeInput = {
   product?: string;
   quantity: number;
   comments?: string;
+  // El destino tiene el mismo producto con otro código único (confirmado por quien carga).
+  otherUniqueCode?: boolean;
 };
 
 // Valida un pasaje cargado a mano y devuelve los datos listos para guardar.
@@ -60,7 +71,9 @@ async function preparePasaje(input: PasajeInput, actor: PasajeActor) {
     throw new PasajeAjusteError("El origen y el destino no pueden ser el mismo código cliente.");
   }
   if (!text(input.uniqueCode)) throw new PasajeAjusteError("Falta el código único del producto.");
-  await assertSharedUniqueCode(input.fromClientCode, input.toClientCode, input.uniqueCode);
+  const toUniqueCode = await assertSharedUniqueCode(input.fromClientCode, input.toClientCode, input.uniqueCode, input.otherUniqueCode === true);
+  const note = toUniqueCode ? `Mismo producto con otro código único: ${text(input.uniqueCode)} → ${toUniqueCode}.` : "";
+  const comments = [note, text(input.comments)].filter(Boolean).join(" ").slice(0, 500);
   return {
     fromClient: text(input.fromClient),
     fromClientCode: text(input.fromClientCode),
@@ -69,7 +82,7 @@ async function preparePasaje(input: PasajeInput, actor: PasajeActor) {
     uniqueCode: text(input.uniqueCode),
     product: text(input.product) || null,
     quantity,
-    comments: text(input.comments) || null,
+    comments: comments || null,
     createdBy: actor.name,
   };
 }
