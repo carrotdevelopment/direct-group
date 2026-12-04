@@ -68,10 +68,22 @@ export async function PUT(request: Request) {
     rates?: ExcelClientRateItem[];
   };
 
-  // Quien ve solo algunos clientes edita los suyos; dar de alta o tocar otros es del administrador.
+  // Cada usuario edita solo sus clientes asignados; dar de alta o tocar otros es del administrador. Como
+  // todos ven todos los clientes, la pantalla manda la lista entera: de los clientes ajenos se conserva lo
+  // que está guardado (lo que venga de ellos se ignora). Dar de alta un cliente ajeno sigue prohibido.
   const scope = await currentClientScope();
-  if ((body.clients ?? []).some((client) => !inClientScope(scope, client.name))) return clientForbidden();
-  if ((body.rates ?? []).some((rate) => !inClientScope(scope, rate.clientName))) return clientForbidden();
+  if (scope !== null && body.clients) {
+    const stored = usesPostgres() ? await readClientsFromPostgres() : readClientsFromExcel();
+    const storedKeys = new Set(stored.map((client) => normalizeForDuplicateCheck(client.name)));
+    if (body.clients.some((client) => !inClientScope(scope, client.name) && !storedKeys.has(normalizeForDuplicateCheck(client.name)))) {
+      return clientForbidden();
+    }
+    body.clients = [
+      ...stored.filter((client) => !inClientScope(scope, client.name)),
+      ...body.clients.filter((client) => inClientScope(scope, client.name)),
+    ];
+  }
+  if (scope !== null && body.rates) body.rates = body.rates.filter((rate) => inClientScope(scope, rate.clientName));
 
   if (body.clients) {
     const seen = new Map<string, string>();

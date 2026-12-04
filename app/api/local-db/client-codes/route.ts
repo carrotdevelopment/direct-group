@@ -1,4 +1,4 @@
-import { checkApiAccess, clientForbidden, currentClientScope, currentClientViewScope } from "@/server/lib/access";
+import { checkApiAccess, currentClientScope, currentClientViewScope } from "@/server/lib/access";
 import { filterByClientScope, inClientScope } from "@/lib/client-scope";
 import { NextResponse } from "next/server";
 import {
@@ -37,11 +37,11 @@ export async function PUT(request: Request) {
     // Credicoop: regular o especial de los códigos recién asignados.
     codeTypes?: { client?: string; codes?: unknown; type?: CodeType };
   };
-  const incoming = body.mappings ?? [];
   const scope = await currentClientScope();
-  if (incoming.some((mapping) => !inClientScope(scope, mapping.client))) return clientForbidden();
-  // Guardar reemplaza toda la tabla: quien ve solo algunos clientes manda solo los suyos, así que se
-  // conservan los de los demás.
+  // Guardar reemplaza toda la tabla. Todos ven los códigos de todos los clientes, así que la pantalla manda
+  // la tabla entera: de los clientes que el usuario no tiene asignados se conserva lo guardado y se ignora
+  // lo que venga (solo puede cambiar los de sus clientes).
+  const incoming = (body.mappings ?? []).filter((mapping) => inClientScope(scope, mapping.client));
   const keepOthers = async (read: () => ExcelClientCodeMapping[] | Promise<ExcelClientCodeMapping[]>) =>
     scope === null ? incoming : [...(await read()).filter((mapping) => !inClientScope(scope, mapping.client)), ...incoming];
   if (usesPostgres()) {

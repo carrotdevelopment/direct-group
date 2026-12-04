@@ -530,11 +530,18 @@ export function ClientCodeWorkspace() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mappings: next, ...(codeTypes?.codes.length ? { codeTypes } : {}) }),
       });
-      if (!response.ok) throw new Error("write failed");
+      if (!response.ok) {
+        const data = (await response.json().catch(() => null)) as { message?: string } | null;
+        throw new Error(data?.message || "");
+      }
       setDbStatus("");
       return true;
-    } catch {
-      setDbStatus("No se pudo guardar.");
+    } catch (error) {
+      // La tabla ya mostraba el cambio: se vuelve a lo guardado para que no parezca cargado.
+      const detail = error instanceof Error && error.message ? ` ${error.message}` : "";
+      await loadMappingsFromExcel();
+      setDbStatus(`No se pudo guardar: no se cargó nada.${detail}`);
+      window.alert(`No se pudo guardar: no se cargó nada.${detail}`);
       return false;
     }
   }
