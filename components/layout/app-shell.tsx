@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { useSession, signOut } from "next-auth/react";
 import {
   ArrowDownToLine, ArrowUpFromLine, Boxes, Calculator,
-  CircleDollarSign, ClipboardList, FileKey2,
+  CircleDollarSign, ClipboardList, FileKey2, FileSpreadsheet,
   Mail, Menu, PackageSearch, PanelLeftClose, PanelLeftOpen, Settings, ShieldCheck, Truck, Users, Warehouse, X,
 } from "lucide-react";
 import { hasModule, pageModule } from "@/lib/module-access";
@@ -25,6 +25,7 @@ const navigation: NavGroup[] = [
   ]},
   { label: "Estructura de Costos", items: [
     { label: "Estructura de costos", href: "/estructura-costos", icon: Calculator },
+    { label: "Cotizar", href: "/estructura-costos/cotizar", icon: FileSpreadsheet },
   ]},
   { label: "Movimientos", items: [
     { label: "Ingresos", href: "/ingresos", icon: ArrowDownToLine },

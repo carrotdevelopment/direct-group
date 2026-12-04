@@ -1,8 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowLeft, Download, FilePlus2, Plus, Save, Search, Trash2, X } from "lucide-react";
+import { AlertTriangle, Download, FilePlus2, Plus, Save, Search, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/domain/page-header";
 import { useOutsideClick } from "@/lib/use-outside-click";
@@ -302,10 +301,7 @@ export function QuoteWorkspace() {
 
       <section className="card mb-3 p-4">
         <div className="mb-3 flex flex-wrap items-center gap-2">
-          <Link href="/estructura-costos" className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1d5fa8] hover:underline">
-            <ArrowLeft size={13} /> Estructura de costos
-          </Link>
-          <div className="text-sm font-extrabold text-[#10233f]">· Cotizar</div>
+          <div className="text-sm font-extrabold text-[#10233f]">Cotizar</div>
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <select
               value={quoteId ?? ""}
