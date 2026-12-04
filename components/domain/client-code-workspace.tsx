@@ -874,7 +874,9 @@ export function ClientCodeWorkspace() {
         });
         const data = await response.json();
         if (!response.ok) throw new Error(data.message || "No se pudo pasar el stock.");
-        if (data.quantity > 0) moved.push(`${transfer.oldCode} → ${transfer.newCode}: ${data.quantity} u.`);
+        const informado = typeof data.informadoMoved === "number" ? `, informado ${data.informadoMoved}` : "";
+        if (data.quantity > 0 || informado) moved.push(`${transfer.oldCode} → ${transfer.newCode}: ${data.quantity} u.${informado}`);
+        if (data.informadoKept) transferErrors.push(`${transfer.newCode} ya tenía informado: el de ${transfer.oldCode} no se pasó, revisalo en Stock`);
       } catch (error) {
         transferErrors.push(`${transfer.oldCode} → ${transfer.newCode}: ${error instanceof Error ? error.message : "no se pudo pasar el stock"}`);
       }

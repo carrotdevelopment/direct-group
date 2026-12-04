@@ -8,7 +8,7 @@ import { useOutsideClick } from "@/lib/use-outside-click";
 import { CODE_TYPES, CODE_TYPE_LABEL, usesCodeType, type CodeType } from "@/lib/code-type";
 import {
   amexCodeGroup, CONFIGURABLE_STOCK_COLUMNS, defaultStockColumns, groupBySupplier, isAmexClient, matchesColumnFilter, matchesFilters,
-  stockColumnAvailable, withBankColumns,
+  hasLeftoverStock, stockColumnAvailable, withBankColumns,
   nextSort, sortLines, stockCalc, sumColumn, stockExportFileName, stockExportSheet, STICKY_STOCK_COLUMNS, STOCK_COLUMNS,
   type BalanceFilter, type StockColumn, type StockLine, type StockRow, type StockSort, type TypeFilter,
 } from "@/lib/stock-table";
@@ -577,7 +577,7 @@ export function StockWorkspace() {
       return bySupplier(sorted, "");
     };
     const active = arrange(filteredBasis.filter((r) => r.vigente && validity !== "no"));
-    const inactive = arrange(filteredBasis.filter((r) => !r.vigente && validity !== "si" && (r.theoreticalStock > 0 || r.realStock > 0)));
+    const inactive = arrange(filteredBasis.filter((r) => !r.vigente && validity !== "si" && hasLeftoverStock(r)));
     return {
       activeGroups: active,
       inactiveGroups: inactive,
@@ -590,7 +590,7 @@ export function StockWorkspace() {
     () => ({
       vigentes: rows.filter((r) => r.vigente).length,
       noVigentesConStock: rows.filter(
-        (r) => !r.vigente && (r.theoreticalStock > 0 || r.realStock > 0),
+        (r) => !r.vigente && hasLeftoverStock(r),
       ).length,
       realStock: rows.filter((r) => r.vigente).reduce((s, r) => s + r.realStock, 0),
       stockValue: rows.filter((r) => r.vigente).reduce((s, r) => s + r.stockValue, 0),

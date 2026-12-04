@@ -27,6 +27,7 @@ import { readCodeTypes } from "@/lib/code-type-db";
 import { latestUrbanoStockByCode } from "@/lib/urbano-stock-db";
 import { resolveInformado } from "@/lib/stock-informado";
 import { readInformado } from "@/lib/stock-informado-db";
+import { hasLeftoverStock } from "@/lib/stock-table";
 import { usesBankColumns } from "@/lib/producteca-banks";
 import { readProductecaCanjesByBank } from "@/lib/producteca-banks-db";
 
@@ -225,23 +226,36 @@ export async function GET(request: Request) {
     }
   }
 
-  // Inactive: most recent inactive per uniqueCode that has no active counterpart
-  const activeKeys = new Set([...activeByCode.values()].map((m) => normalizeCode(m.uniqueCode)));
+  // No vigentes: cada código cliente desactivado (su asignación más nueva), aunque el producto tenga otro
+  // código vigente u otro no vigente: cada código conserva su propio stock y no tiene que desaparecer de la vista.
   const inactiveByCode = new Map<string, Mapping>();
   for (const m of allMappings) {
     if (m.active) continue;
-    const key = normalizeCode(m.uniqueCode);
-    if (activeKeys.has(key)) continue;
+    const key = normalizeCode(m.clientCode) || normalizeCode(m.uniqueCode);
+    if (activeByCode.has(key)) continue;
     const current = inactiveByCode.get(key);
     const mPeriod = periodIndex(m.assignedYear, m.assignedMonth);
     if (!current || mPeriod > periodIndex(current.assignedYear, current.assignedMonth)) {
       inactiveByCode.set(key, m);
     }
   }
+  // Los datos guardados por producto (planilla de stock, costos) se usan solo en el vigente o, si el producto no
+  // tiene vigente, en su no vigente más nuevo: así no se repiten en cada código viejo del mismo producto.
+  const activeProducts = new Set([...activeByCode.values()].map((m) => normalizeCode(m.uniqueCode)));
+  const productInactive = new Map<string, Mapping>();
+  for (const m of inactiveByCode.values()) {
+    const key = normalizeCode(m.uniqueCode);
+    if (activeProducts.has(key)) continue;
+    const current = productInactive.get(key);
+    if (!current || periodIndex(m.assignedYear, m.assignedMonth) > periodIndex(current.assignedYear, current.assignedMonth)) {
+      productInactive.set(key, m);
+    }
+  }
+  const usesProductData = new Set(productInactive.values());
 
   const assignments = [
-    ...[...activeByCode.values()].map((m) => ({ ...m, vigente: true })),
-    ...[...inactiveByCode.values()].map((m) => ({ ...m, vigente: false })),
+    ...[...activeByCode.values()].map((m) => ({ ...m, vigente: true, productData: true })),
+    ...[...inactiveByCode.values()].map((m) => ({ ...m, vigente: false, productData: usesProductData.has(m) })),
   ].sort((a, b) => a.clientCode.localeCompare(b.clientCode, "es", { numeric: true }));
   const products = new Map(
     productRows.filter((product) => product.active).map((product) => [
@@ -285,8 +299,8 @@ export async function GET(request: Request) {
   const activeClientCodes = new Set([...activeByCode.values()].map((m) => normalizeCode(m.clientCode)));
   const fromOtherActiveCode = (row: { clientCode: string } | undefined, clientCode: string) =>
     row && normalizeCode(row.clientCode) !== clientCode && activeClientCodes.has(normalizeCode(row.clientCode));
-  const byProduct = <T extends { clientCode: string }>(row: T | undefined, clientCode: string) =>
-    fromOtherActiveCode(row, clientCode) ? undefined : row;
+  const byProduct = <T extends { clientCode: string }>(row: T | undefined, clientCode: string, productData = true) =>
+    !productData || fromOtherActiveCode(row, clientCode) ? undefined : row;
 
   const latestUrbanoDate = assignments
     .map((assignment) => urbanoStock.get(normalizeCode(assignment.clientCode))?.reportDate)
@@ -294,10 +308,10 @@ export async function GET(request: Request) {
     .sort()
     .at(-1);
 
-  const rows = assignments.map((assignment) => {
+  const allRows = assignments.map((assignment) => {
     const stock =
       stockByClientCode.get(normalizeCode(assignment.clientCode)) ||
-      byProduct(stockByUniqueCode.get(normalizeCode(assignment.uniqueCode)), normalizeCode(assignment.clientCode));
+      byProduct(stockByUniqueCode.get(normalizeCode(assignment.uniqueCode)), normalizeCode(assignment.clientCode), assignment.productData);
     const product = products.get(normalizeCode(assignment.uniqueCode));
     const clientCode = normalizeCode(assignment.clientCode);
     const matchingIncomes = incomesByClientCode.get(clientCode) ?? [];
@@ -350,7 +364,7 @@ export async function GET(request: Request) {
       transactionsPerDay === 0 ? 0 : theoreticalStock / transactionsPerDay;
     const cost =
       costs.get(normalizeCode(assignment.clientCode)) ||
-      byProduct(costs.get(normalizeCode(assignment.uniqueCode)), clientCode);
+      byProduct(costs.get(normalizeCode(assignment.uniqueCode)), clientCode, assignment.productData);
     const packageSize = stock?.packageSize || cost?.unitsPerPackage || 1;
     const savedInformado = informado?.get(clientCode);
     const reportedStock = informado ? resolveInformado(clientName, savedInformado, physicalIncome) : (stock?.reportedStock ?? null);
@@ -400,6 +414,17 @@ export async function GET(request: Request) {
       salePrice: cost?.pvcNoVat || stock?.salePrice || 0,
       hasStockData: Boolean(stock),
     };
+  });
+
+  // De los no vigentes solo interesan los que todavía tienen stock. El no vigente "del producto" (sin código
+  // vigente, el más nuevo) se muestra con stock en la plataforma o en Urbano, como siempre. Los demás códigos
+  // viejos del producto, solo si Urbano les reporta stock (por ejemplo, un código migrado que Urbano sigue
+  // usando) o, en clientes sin Urbano, si tienen stock en la plataforma: en los clientes con Urbano, el stock que
+  // la plataforma arrastra del historial en códigos viejos casi nunca es mercadería real.
+  const rows = allRows.filter((row, index) => {
+    if (row.vigente) return true;
+    if (assignments[index].productData) return hasLeftoverStock(row);
+    return row.urbanoStock === null ? hasLeftoverStock(row) : row.urbanoStock > 0;
   });
 
   const types = usesPostgres() && usesCodeType(clientName) ? await readCodeTypes("Credicoop") : null;

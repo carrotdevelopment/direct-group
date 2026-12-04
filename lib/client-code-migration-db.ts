@@ -3,6 +3,8 @@ import { excelPostgres } from "@/lib/excel-postgres-client";
 import { invalidateIncomeGroups, readStockOperationRowsFromPostgres } from "@/lib/postgres-operation-db";
 import { realStockForCode } from "@/lib/stock-operations";
 import { checkMigration } from "@/lib/client-code-migration";
+import { informadoByIncome } from "@/lib/stock-informado";
+import { readInformado, saveInformado } from "@/lib/stock-informado-db";
 
 export class ClientCodeMigrationError extends Error {
   constructor(message: string, public status = 400) {
@@ -92,7 +94,25 @@ export async function transferClientCodeStock(input: { client?: unknown; oldCode
     });
   });
   if (quantity > 0) invalidateIncomeGroups();
-  return { quantity };
+  const informado = await moveInformado(plan, actor);
+  return { quantity, informadoMoved: informado.moved, informadoKept: informado.kept };
+}
+
+// El stock informado (lo declarado en la web del cliente) pasa del código viejo al nuevo, con su registro en el
+// historial de los dos. En Santander y Umiles el informado sale de los ingresos, así que ya pasó con el stock. Si
+// el código nuevo ya tenía informado, no se pisa: se avisa para que lo revisen a mano.
+async function moveInformado(plan: Plan, actor: string) {
+  if (informadoByIncome(plan.client)) return { moved: null, kept: false };
+  const informado = await readInformado(plan.client);
+  const from = informado.get(normalize(plan.oldCode));
+  if (!from || from.quantity === null || from.overIncome) return { moved: null, kept: false };
+  const to = informado.get(normalize(plan.newCode));
+  if (to && to.quantity !== null) return { moved: null, kept: true };
+  await saveInformado(plan.client, [
+    { code: plan.newCode, quantity: from.quantity, previous: null, detail: `Migrado desde ${plan.oldCode}` },
+    { code: plan.oldCode, quantity: null, previous: from.quantity, detail: `Migrado a ${plan.newCode}` },
+  ], actor);
+  return { moved: from.quantity, kept: false };
 }
 
 function currentPeriod() {
@@ -136,7 +156,8 @@ export async function executeClientCodeMigration(input: { client?: unknown; oldC
     });
   });
   if (quantity > 0) invalidateIncomeGroups();
-  return { migration, quantity, newCodeCreated: !plan.newExists };
+  const informado = await moveInformado(plan, actor);
+  return { migration, quantity, newCodeCreated: !plan.newExists, informadoMoved: informado.moved, informadoKept: informado.kept };
 }
 
 export function listClientCodeMigrations() {

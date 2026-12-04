@@ -62,3 +62,13 @@ describe("sumColumn", () => {
     expect(sumColumn(some, "urbanoStock")).toBeNull();
   });
 });
+
+describe("hasLeftoverStock", () => {
+  it("un no vigente se muestra si tiene stock en la plataforma o en Urbano", async () => {
+    const { hasLeftoverStock } = await import("@/lib/stock-table");
+    expect(hasLeftoverStock({ theoreticalStock: 0, realStock: 0, urbanoStock: 0 })).toBe(false);
+    expect(hasLeftoverStock({ theoreticalStock: 0, realStock: 0, urbanoStock: null })).toBe(false);
+    expect(hasLeftoverStock({ theoreticalStock: 3, realStock: 0, urbanoStock: 0 })).toBe(true);
+    expect(hasLeftoverStock({ theoreticalStock: 0, realStock: 0, urbanoStock: 12 })).toBe(true);
+  });
+});

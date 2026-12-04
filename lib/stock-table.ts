@@ -248,3 +248,9 @@ export function stockExportFileName(client: string, date: Date) {
   const day = [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
   return `stock-${safe}-${day}.xlsx`;
 }
+
+// Un código no vigente se sigue mostrando mientras tenga stock: en la plataforma (teórico o real) o en Urbano
+// (por ejemplo, un código migrado que Urbano todavía reporta con el código viejo).
+export function hasLeftoverStock(row: { theoreticalStock: number; realStock: number; urbanoStock?: number | null }) {
+  return row.theoreticalStock > 0 || row.realStock > 0 || (row.urbanoStock ?? 0) > 0;
+}
