@@ -84,6 +84,7 @@ type BulkRow = {
   category: string;
   unitsPerPackage: string;
   supplierCode: string;
+  description: string;
 };
 
 type BulkPendingState = {
@@ -177,7 +178,7 @@ const emptyForm = {
 const visibleBatchSize = 300;
 
 const BULK_COLUMNS: (keyof BulkRow)[] = [
-  "name", "brand", "code", "supplier", "category", "unitsPerPackage", "supplierCode",
+  "name", "brand", "code", "supplier", "category", "unitsPerPackage", "supplierCode", "description",
 ];
 
 function bulkCellKey(rowIndex: number, col: keyof BulkRow) {
@@ -204,7 +205,7 @@ function bulkCellRectangle(
 }
 
 function emptyBulkRow(): BulkRow {
-  return { name: "", brand: "", code: "", supplier: "", category: "", unitsPerPackage: "", supplierCode: "" };
+  return { name: "", brand: "", code: "", supplier: "", category: "", unitsPerPackage: "", supplierCode: "", description: "" };
 }
 
 function blankBulkRows(n = 8): BulkRow[] {
@@ -859,7 +860,7 @@ export function ProductWorkspace() {
     const XLSX = await import("xlsx");
     const sheet = XLSX.utils.aoa_to_sheet([
       PRODUCT_BULK_HEADERS,
-      ["Freidora Air 5 AF2050", "Smart Tek", "421000005", "ACEGAME", "ELECTRODOMESTICOS", 1, "AF2050"],
+      ["Freidora Air 5 AF2050", "Smart Tek", "421000005", "ACEGAME", "ELECTRODOMESTICOS", 1, "AF2050", "Freidora de aire de 5 litros, 1500 W, con temporizador."],
     ]);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, sheet, "Productos");
@@ -920,6 +921,7 @@ export function ProductWorkspace() {
         supplierCode: row.supplierCode.trim(),
         category: row.category.trim() || "Sin categoría",
         unitsPerPackage: row.unitsPerPackage ? Number(row.unitsPerPackage) : null,
+        description: row.description.trim() || undefined,
         createdAt: now,
         updatedAt: now,
       });
@@ -1224,7 +1226,7 @@ export function ProductWorkspace() {
           <div className="eyebrow">Importación</div>
           <h2 className="mt-1 text-base font-black text-[#10233f]">Carga masiva de productos</h2>
           <p className="mt-1 text-[11px] font-medium text-[#5a6a82]">
-            Subí un Excel, completá la tabla o pegá desde Excel. Orden de columnas: Producto · Marca · Código único · Proveedor · Categoría · Bulto · Cód. Único Prov.
+            Subí un Excel, completá la tabla o pegá desde Excel. Orden de columnas: Producto · Marca · Código único · Proveedor · Categoría · Bulto · Cód. Único Prov. · Descripción
             Los códigos únicos que ya existen se omiten.
           </p>
           <p className="mt-1 text-[11px] font-bold text-[#5a6a82]">
@@ -1252,16 +1254,17 @@ export function ProductWorkspace() {
           </div>
         </div>
         <div className="overflow-auto">
-          <table className="w-full min-w-[880px] table-fixed text-left text-[11px]">
+          <table className="w-full min-w-[1100px] table-fixed text-left text-[11px]">
             <thead className="sticky top-0 z-[1]">
               <tr className="border-b border-[#dbe4ef] bg-[#edf4fc] font-bold text-[#334b6b]">
-                <th className="w-[28%] px-3 py-2">Producto *</th>
-                <th className="w-[10%] px-2 py-2">Marca</th>
-                <th className="w-[13%] px-2 py-2">Código único *</th>
-                <th className="w-[13%] px-2 py-2">Proveedor</th>
-                <th className="w-[12%] px-2 py-2">Categoría</th>
-                <th className="w-20 px-2 py-2 text-center">Bulto</th>
-                <th className="px-2 py-2">Cód. Único Prov.</th>
+                <th className="w-[22%] px-3 py-2">Producto *</th>
+                <th className="w-[9%] px-2 py-2">Marca</th>
+                <th className="w-[11%] px-2 py-2">Código único *</th>
+                <th className="w-[11%] px-2 py-2">Proveedor</th>
+                <th className="w-[10%] px-2 py-2">Categoría</th>
+                <th className="w-16 px-2 py-2 text-center">Bulto</th>
+                <th className="w-[10%] px-2 py-2">Cód. Único Prov.</th>
+                <th className="px-2 py-2">Descripción</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#e7edf4] bg-white">
@@ -1294,7 +1297,7 @@ export function ProductWorkspace() {
                             col === "category" ? "bulk-category-options" :
                             undefined
                           }
-                          aria-label={`Fila ${rowIndex + 1}: ${{ name: "nombre", brand: "marca", code: "código", supplier: "proveedor", category: "categoría", unitsPerPackage: "unidades por bulto" }[col as string] ?? col}`}
+                          aria-label={`Fila ${rowIndex + 1}: ${{ name: "nombre", brand: "marca", code: "código", supplier: "proveedor", category: "categoría", unitsPerPackage: "unidades por bulto", supplierCode: "código del proveedor", description: "descripción" }[col as string] ?? col}`}
                           placeholder={
                             col === "name" ? "Nombre del producto" :
                             col === "brand" ? "Marca" :
@@ -1302,6 +1305,7 @@ export function ProductWorkspace() {
                             col === "supplier" ? "Proveedor" :
                             col === "category" ? "Categoría" :
                             col === "unitsPerPackage" ? "–" :
+                            col === "description" ? "Descripción (opcional)" :
                             "Cód. prov."
                           }
                           onChange={(e) => {

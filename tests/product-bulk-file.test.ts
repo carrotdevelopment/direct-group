@@ -9,13 +9,23 @@ describe("carga masiva de productos desde Excel", () => {
       ["", "", "", "", "", "", ""],
     ]);
     expect(rows).toEqual([{
-      name: "Freidora Air 5", brand: "Smart Tek", code: "421000005", supplier: "ACEGAME", category: "ELECTRO", unitsPerPackage: "4", supplierCode: "AC-5",
+      name: "Freidora Air 5", brand: "Smart Tek", code: "421000005", supplier: "ACEGAME", category: "ELECTRO", unitsPerPackage: "4", supplierCode: "AC-5", description: "",
     }]);
   });
 
   it("sin encabezado toma las columnas en el orden de la plantilla", () => {
     expect(productBulkRowsFromSheet([["Mochila", "Marca X", "30433"]])).toEqual([{
-      name: "Mochila", brand: "Marca X", code: "30433", supplier: "", category: "", unitsPerPackage: "", supplierCode: "",
+      name: "Mochila", brand: "Marca X", code: "30433", supplier: "", category: "", unitsPerPackage: "", supplierCode: "", description: "",
     }]);
+  });
+
+  it("lee la descripción como columna propia; sin columna de nombre, la descripción es el nombre", () => {
+    const [withName] = productBulkRowsFromSheet([
+      ["Producto", "Código único", "Descripción"],
+      ["Mochila", "30433", "Mochila urbana de 20 litros"],
+    ]);
+    expect(withName).toMatchObject({ name: "Mochila", code: "30433", description: "Mochila urbana de 20 litros" });
+    const [onlyDescription] = productBulkRowsFromSheet([["Código", "Descripción"], ["30433", "Mochila"]]);
+    expect(onlyDescription).toMatchObject({ name: "Mochila", code: "30433", description: "" });
   });
 });

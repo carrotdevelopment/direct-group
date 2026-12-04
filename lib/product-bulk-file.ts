@@ -9,13 +9,14 @@ export type ProductBulkRow = {
   category: string;
   unitsPerPackage: string;
   supplierCode: string;
+  description: string;
 };
 
 export const PRODUCT_BULK_COLUMNS: (keyof ProductBulkRow)[] = [
-  "name", "brand", "code", "supplier", "category", "unitsPerPackage", "supplierCode",
+  "name", "brand", "code", "supplier", "category", "unitsPerPackage", "supplierCode", "description",
 ];
 
-export const PRODUCT_BULK_HEADERS = ["Producto", "Marca", "Código único", "Proveedor", "Categoría", "Bulto", "Cód. Único Prov."];
+export const PRODUCT_BULK_HEADERS = ["Producto", "Marca", "Código único", "Proveedor", "Categoría", "Bulto", "Cód. Único Prov.", "Descripción"];
 
 const normalize = (value: unknown) =>
   String(value ?? "")
@@ -27,13 +28,14 @@ const normalize = (value: unknown) =>
 
 // Encabezados aceptados para cada columna, ya normalizados.
 const HEADER_ALIASES: Record<keyof ProductBulkRow, string[]> = {
-  name: ["producto", "nombre", "nombre producto", "descripcion"],
+  name: ["producto", "nombre", "nombre producto"],
   brand: ["marca"],
   code: ["codigo unico", "cod unico", "codigo", "sku"],
   supplier: ["proveedor"],
   category: ["categoria", "rubro"],
   unitsPerPackage: ["bulto", "unidades por bulto", "unidades bulto", "u bulto"],
   supplierCode: ["cod unico prov", "codigo unico proveedor", "codigo proveedor", "cod proveedor", "cod prov", "codigo prov"],
+  description: ["descripcion", "descripcion producto", "descripcion larga", "detalle"],
 };
 
 function headerColumns(header: unknown[]) {
@@ -43,6 +45,11 @@ function headerColumns(header: unknown[]) {
     const column = PRODUCT_BULK_COLUMNS.find((col) => HEADER_ALIASES[col].includes(key));
     if (column && !found.has(column)) found.set(column, index);
   });
+  // Planillas sin columna de nombre que usan "Descripción" como nombre del producto (así se leían antes).
+  if (!found.has("name") && found.has("description")) {
+    found.set("name", found.get("description")!);
+    found.delete("description");
+  }
   // Es encabezado si al menos reconoce el producto o el código único.
   return found.has("name") || found.has("code") ? found : null;
 }
