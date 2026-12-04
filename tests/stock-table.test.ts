@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { groupBySupplier, matchesFilters, nextSort, sortLines, stockCalc, stockExportFileName, stockExportSheet, sumColumn, type BalanceFilter, type StockRow, type TypeFilter } from "@/lib/stock-table";
+import { mergeByProduct } from "@/lib/stock-table";
 
 const base: StockRow = {
   id: "", vigente: true, clientCode: "", uniqueCode: "", product: "", supplier: "", category: "", totalOrder: 0, physicalIncome: 0,
@@ -70,5 +71,29 @@ describe("hasLeftoverStock", () => {
     expect(hasLeftoverStock({ theoreticalStock: 0, realStock: 0, urbanoStock: null })).toBe(false);
     expect(hasLeftoverStock({ theoreticalStock: 3, realStock: 0, urbanoStock: 0 })).toBe(true);
     expect(hasLeftoverStock({ theoreticalStock: 0, realStock: 0, urbanoStock: 12 })).toBe(true);
+  });
+});
+
+describe("agrupar por producto", () => {
+  const base = {
+    type: null, product: "Lámpara", supplier: "Gadnic", category: "Hogar", totalOrder: 0, physicalIncome: 0, egress: 0,
+    theoreticalStock: 0, realStock: 0, pendingDeliveries: 0, urbanoStock: null, urbanoDifference: null, totalTransactions: 0,
+    firstIncomeDate: "", reportedStock: null, validity: 0, transactionsPerDay: 0, stockDays: 0, packageSize: 1, costDgNoVat: 0,
+    totalCost: 0, stockValue: 0, unitProfit: 0, salePrice: 0, hasStockData: true,
+  };
+  it("junta los códigos del mismo código único y suma sus cantidades", () => {
+    const rows = [
+      { ...base, id: "a", vigente: false, clientCode: "4700", uniqueCode: "LUNA039V", physicalIncome: 10, egress: 8, realStock: 2, theoreticalStock: 2, urbanoStock: 0, urbanoDifference: -2, firstIncomeDate: "15/10/2026", costDgNoVat: 90 },
+      { ...base, id: "b", vigente: true, clientCode: "4871", uniqueCode: "luna039v", physicalIncome: 10, egress: 10, urbanoStock: 16, urbanoDifference: 16, reportedStock: 5, firstIncomeDate: "01/11/2026", costDgNoVat: 100, transactionsPerDay: 0.5 },
+      { ...base, id: "c", vigente: true, clientCode: "5000", uniqueCode: "OTRO", realStock: 3 },
+    ];
+    const merged = mergeByProduct(rows);
+    expect(merged).toHaveLength(2);
+    expect(merged[0]).toMatchObject({
+      id: "producto:luna039v", vigente: true, clientCode: "4871 · 4700", mergedCodes: ["4871", "4700"],
+      physicalIncome: 20, egress: 18, realStock: 2, urbanoStock: 16, urbanoDifference: 14, reportedStock: 5,
+      firstIncomeDate: "15/10/2026", costDgNoVat: 100, stockDays: 4,
+    });
+    expect(merged[1]).toBe(rows[2]);
   });
 });

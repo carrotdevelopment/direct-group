@@ -8,7 +8,7 @@ import { useOutsideClick } from "@/lib/use-outside-click";
 import { CODE_TYPES, CODE_TYPE_LABEL, usesCodeType, type CodeType } from "@/lib/code-type";
 import {
   amexCodeGroup, CONFIGURABLE_STOCK_COLUMNS, defaultStockColumns, groupBySupplier, isAmexClient, matchesColumnFilter, matchesFilters,
-  hasLeftoverStock, stockColumnAvailable, withBankColumns,
+  hasLeftoverStock, mergeByProduct, stockColumnAvailable, withBankColumns,
   nextSort, sortLines, stockCalc, sumColumn, stockExportFileName, stockExportSheet, STICKY_STOCK_COLUMNS, STOCK_COLUMNS,
   type BalanceFilter, type StockColumn, type StockLine, type StockRow, type StockSort, type TypeFilter,
 } from "@/lib/stock-table";
@@ -265,6 +265,7 @@ export function StockWorkspace() {
   const [planningMonths, setPlanningMonths] = useState("2");
   const [sort, setSort] = useState<StockSort>(null);
   const [grouped, setGrouped] = useState(false);
+  const [byProduct, setByProduct] = useState(false);
   const [validity, setValidity] = useState<"" | "si" | "no">("");
   const [balance, setBalance] = useState<BalanceFilter>("");
   const [typeChoice, setTypeChoice] = useState<TypeFilter>("");
@@ -551,10 +552,11 @@ export function StockWorkspace() {
   const filterKeys = useMemo(() => Object.entries(filters).filter(([, value]) => value.trim()), [filters]);
 
   const { activeGroups, inactiveGroups, activeRows, inactiveRows } = useMemo(() => {
-    const currentById = new Map(rows.map((row) => [row.id, row]));
+    const currentRows = byProduct ? mergeByProduct(rows) : rows;
+    const currentById = new Map(currentRows.map((row) => [row.id, row]));
     const toLine = (row: StockRow): StockLine => ({ ...row, ...stockCalc(row, months) });
     // Qué filas se ven y en qué orden sale de `basis`; los valores que se muestran, de `rows`.
-    const filteredBasis = basis.map(toLine).filter(
+    const filteredBasis = (byProduct ? mergeByProduct(basis) : basis).map(toLine).filter(
       (r) => matchesFilters(r, balance, typeFilter) && filterKeys.every(([key, value]) => matchesColumnFilter(r, key as StockColumn, value)),
     );
     const current = (lines: StockLine[]) => lines.map((line) => {
@@ -584,7 +586,7 @@ export function StockWorkspace() {
       activeRows: active.flatMap((group) => group.lines),
       inactiveRows: inactive.flatMap((group) => group.lines),
     };
-  }, [rows, basis, filterKeys, months, validity, balance, typeFilter, sort, grouped, amex]);
+  }, [rows, basis, filterKeys, months, validity, balance, typeFilter, sort, grouped, byProduct, amex]);
 
   const totals = useMemo(
     () => ({
@@ -599,6 +601,8 @@ export function StockWorkspace() {
   );
 
   const visibleRows = [...activeRows, ...inactiveRows];
+  // Los códigos cliente que se ven (una línea agrupada por producto trae varios).
+  const visibleCodes = visibleRows.flatMap((row) => row.mergedCodes ?? [row.clientCode]);
   const totalCols = STICKY.length + columns.length;
   const tableWidth = STICKY_WIDTH + columns.reduce((sum, key) => sum + COLUMN_META[key].width, 0);
 
@@ -705,6 +709,9 @@ export function StockWorkspace() {
     const tint = GROUPS[COLUMN_META[key].group].td;
     switch (key) {
       case "type":
+        if (row.mergedCodes) {
+          return <td key={key} className={`${td} text-left text-[#425979]`}>{row.type ? CODE_TYPE_LABEL[row.type] : "—"}</td>;
+        }
         return (
           <td key={key} className="border-b border-[#e8eef5] px-1 py-1">
             <select
@@ -733,6 +740,13 @@ export function StockWorkspace() {
           </td>
         );
       case "reportedStock":
+        if (row.mergedCodes) {
+          return (
+            <td key={key} className={`${td} ${tint} font-bold`} title="Suma de lo informado de cada código. Se carga sin agrupar por producto.">
+              {row.reportedStock === null ? "—" : fmt(row.reportedStock)}
+            </td>
+          );
+        }
         return (
           <td key={key} className={`border-b border-[#e8eef5] ${tint} px-1 py-1`}>
             <div className="flex items-center gap-1">
@@ -899,6 +913,13 @@ export function StockWorkspace() {
             <input type="checkbox" checked={grouped} onChange={(e) => { setGrouped(e.target.checked); rearrange(); }} className="accent-[#0b5bbb]" />
             Agrupar por proveedor
           </label>
+          <label
+            className="flex items-center gap-2 text-[11px] font-black uppercase text-[#5a6a82]"
+            title="Junta en una línea los códigos cliente del mismo código único y suma sus cantidades"
+          >
+            <input type="checkbox" checked={byProduct} onChange={(e) => { setByProduct(e.target.checked); rearrange(); }} className="accent-[#0b5bbb]" />
+            Agrupar por producto
+          </label>
           <label className="flex items-center gap-2 text-[11px] font-black uppercase text-[#5a6a82]">
             Vigencia
             <select value={validity} onChange={(e) => { setValidity(e.target.value as typeof validity); rearrange(); }} className={controlClass}>
@@ -929,16 +950,16 @@ export function StockWorkspace() {
               <select
                 aria-label="Pasar los códigos que se ven a otro tipo"
                 value=""
-                disabled={savingType || !visibleRows.length}
+                disabled={savingType || !visibleCodes.length}
                 onChange={(e) => {
                   const type = e.target.value as CodeType;
-                  if (window.confirm(`¿Pasar los ${visibleRows.length} códigos que se ven a ${CODE_TYPE_LABEL[type]}?`)) {
-                    void changeType(visibleRows.map((row) => row.clientCode), type);
+                  if (window.confirm(`¿Pasar los ${visibleCodes.length} códigos que se ven a ${CODE_TYPE_LABEL[type]}?`)) {
+                    void changeType(visibleCodes, type);
                   }
                 }}
                 className={controlClass}
               >
-                <option value="" disabled>{`Pasar los ${visibleRows.length} que se ven a…`}</option>
+                <option value="" disabled>{`Pasar los ${visibleCodes.length} que se ven a…`}</option>
                 {CODE_TYPES.map((type) => <option key={type} value={type}>{CODE_TYPE_LABEL[type]}</option>)}
               </select>
             </>

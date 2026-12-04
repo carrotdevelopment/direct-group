@@ -44,6 +44,8 @@ export type StockRow = {
   unitProfit: number;
   salePrice: number;
   hasStockData: boolean;
+  // Línea que junta varios códigos cliente del mismo producto (Agrupar por producto): sus códigos.
+  mergedCodes?: string[];
 };
 
 export function packageRound(value: number, size: number) {
@@ -253,4 +255,70 @@ export function stockExportFileName(client: string, date: Date) {
 // (por ejemplo, un código migrado que Urbano todavía reporta con el código viejo).
 export function hasLeftoverStock(row: { theoreticalStock: number; realStock: number; urbanoStock?: number | null }) {
   return row.theoreticalStock > 0 || row.realStock > 0 || (row.urbanoStock ?? 0) > 0;
+}
+
+const SUMMED_FIELDS = [
+  "totalOrder", "physicalIncome", "egress", "theoreticalStock", "realStock", "pendingDeliveries", "totalTransactions",
+  "stockValue", "transactionsPerDay",
+] as const;
+const OPTIONAL_SUMS = ["canjesBna", "canjesProvincia", "canjesIcbc", "canjesCredicoop"] as const;
+
+const sumOrNull = (values: (number | null)[]) => {
+  const present = values.filter((value): value is number => value !== null);
+  return present.length ? present.reduce((sum, value) => sum + value, 0) : null;
+};
+
+const incomeDateKey = (value: string) => {
+  const parts = value.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  return parts ? Number(parts[3]) * 10000 + Number(parts[2]) * 100 + Number(parts[1]) : Infinity;
+};
+
+// Agrupar por producto: los códigos cliente con el mismo código único se juntan en una línea. Se suman las
+// cantidades (pedido, ingresos, egresos, stock, Urbano, informado, canjes, valorizado) y lo demás (producto,
+// costos, bulto) sale del código vigente. La línea es vigente si alguno de sus códigos lo es.
+export function mergeByProduct(rows: StockRow[]): StockRow[] {
+  const groups = new Map<string, StockRow[]>();
+  const order: (string | StockRow)[] = [];
+  for (const row of rows) {
+    const key = row.uniqueCode.trim().toLowerCase();
+    if (!key) {
+      order.push(row);
+      continue;
+    }
+    if (!groups.has(key)) {
+      groups.set(key, []);
+      order.push(key);
+    }
+    groups.get(key)!.push(row);
+  }
+  return order.map((entry) => {
+    if (typeof entry !== "string") return entry;
+    const members = groups.get(entry)!;
+    if (members.length === 1) return members[0];
+    const sorted = [...members].sort((a, b) => Number(b.vigente) - Number(a.vigente));
+    const main = sorted[0];
+    const merged: StockRow = {
+      ...main,
+      id: `producto:${entry}`,
+      vigente: members.some((row) => row.vigente),
+      type: members.every((row) => row.type === main.type) ? main.type : null,
+      clientCode: sorted.map((row) => row.clientCode).join(" · "),
+      reportedBy: null,
+      reportedHistory: [],
+      hasStockData: members.some((row) => row.hasStockData),
+      mergedCodes: sorted.map((row) => row.clientCode),
+    };
+    for (const field of SUMMED_FIELDS) merged[field] = members.reduce((sum, row) => sum + (Number(row[field]) || 0), 0);
+    for (const field of OPTIONAL_SUMS) {
+      if (members.some((row) => row[field] !== undefined)) merged[field] = members.reduce((sum, row) => sum + (row[field] ?? 0), 0);
+    }
+    merged.urbanoStock = sumOrNull(members.map((row) => row.urbanoStock));
+    merged.urbanoDifference = merged.urbanoStock === null ? null : merged.urbanoStock - merged.realStock;
+    merged.reportedStock = sumOrNull(members.map((row) => row.reportedStock));
+    const first = [...members].sort((a, b) => incomeDateKey(a.firstIncomeDate) - incomeDateKey(b.firstIncomeDate))[0];
+    merged.firstIncomeDate = first.firstIncomeDate;
+    merged.validity = Math.max(...members.map((row) => row.validity));
+    merged.stockDays = merged.transactionsPerDay === 0 ? 0 : merged.theoreticalStock / merged.transactionsPerDay;
+    return merged;
+  });
 }
