@@ -1017,7 +1017,7 @@ export function StockWorkspace() {
         {notice && (
           <div role="status" className="border-b border-[#dbe4ef] bg-[#f8fafd] px-5 py-2 text-[11px] font-bold text-[#334b6b]">{notice}</div>
         )}
-        <div className="max-h-[calc(100vh-200px)] min-h-[300px] overflow-auto overscroll-contain bg-white">
+        <div className="relative z-0 max-h-[calc(100vh-200px)] min-h-[300px] overflow-auto overscroll-contain bg-white">
           <table
             style={{ zoom: zoom / 100, minWidth: tableWidth, width: tableWidth }}
             className="table-fixed border-separate border-spacing-0 text-left text-[11px]"

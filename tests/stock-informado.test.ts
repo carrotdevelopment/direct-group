@@ -39,10 +39,10 @@ describe("stock informado", () => {
 
 describe("marca del último cambio del informado", async () => {
   const { informadoMoveText } = await import("@/lib/stock-informado");
-  it("muestra cuánto se movió, o si es nuevo o se borró", () => {
+  it("muestra cuánto se movió, la primera carga o si se borró", () => {
     expect(informadoMoveText({ before: 73, after: 58 })).toEqual({ short: "-15", diff: -15, change: "73 → 58" });
     expect(informadoMoveText({ before: 58, after: 64 })).toEqual({ short: "+6", diff: 6, change: "58 → 64" });
-    expect(informadoMoveText({ before: null, after: 20 })).toEqual({ short: "nuevo", diff: null, change: "vacío → 20" });
+    expect(informadoMoveText({ before: null, after: 20 })).toEqual({ short: "+20", diff: 20, change: "primera carga: 20" });
     expect(informadoMoveText({ before: 20, after: null })).toEqual({ short: "borrado", diff: null, change: "20 → vacío" });
   });
 });
