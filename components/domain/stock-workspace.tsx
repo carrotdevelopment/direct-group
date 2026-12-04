@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, ChevronsUpDown, Columns3, Download, Minus, Plus, Search } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronsUpDown, Columns3, Download, Minus, Plus, Search, X } from "lucide-react";
 import { PageHeader } from "@/components/domain/page-header";
 import { ColPicker } from "@/components/domain/column-picker";
 import { useOutsideClick } from "@/lib/use-outside-click";
@@ -12,7 +12,7 @@ import {
   nextSort, sortLines, stockCalc, sumColumn, stockExportFileName, stockExportSheet, STICKY_STOCK_COLUMNS, STOCK_COLUMNS,
   type BalanceFilter, type StockColumn, type StockLine, type StockRow, type StockSort, type TypeFilter,
 } from "@/lib/stock-table";
-import { informadoByIncome, parseInformadoInput, resolveInformado, type SavedInformado } from "@/lib/stock-informado";
+import { informadoByIncome, informadoMoveText, parseInformadoInput, resolveInformado, type SavedInformado } from "@/lib/stock-informado";
 
 // Zoom de la tabla, en porcentaje. Se recuerda en este navegador.
 const ZOOM_MIN = 50;
@@ -93,6 +93,82 @@ function InformadoInput({ label, title, value, onSave, onError }: {
   );
 }
 
+type InformadoHistoryMove = NonNullable<StockRow["reportedHistory"]>[number];
+
+const informadoWhen = (at: string) => new Date(at).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" });
+const informadoWho = (user: string) => user.split("@")[0];
+
+// Marca del último cambio, al lado del número: cuánto se movió. Al hacer clic se abre el historial completo.
+function InformadoMoveBadge({ move, onOpen }: { move: InformadoHistoryMove; onOpen: () => void }) {
+  const { short, diff } = informadoMoveText(move);
+  const tone = diff === null ? "bg-[#eef1f5] text-[#5a6a82]" : diff < 0 ? "bg-[#fde8e7] text-[#b7433f]" : "bg-[#e3eefe] text-[#0b5bbb]";
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      title={`Último cambio: ${informadoWhen(move.at)} por ${informadoWho(move.user)}. Clic para ver el historial.`}
+      className={`h-5 shrink-0 rounded px-1 text-[9px] font-black tabular-nums leading-5 hover:ring-1 hover:ring-[#b88a00]/50 ${tone}`}
+    >
+      {short}
+    </button>
+  );
+}
+
+// Historial completo del informado de un código, el más nuevo arriba.
+function InformadoHistoryDialog({ row, onClose }: { row: StockRow; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  const moves = row.reportedHistory ?? [];
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label={`Historial del stock informado de ${row.clientCode}`}>
+      <button aria-label="Cerrar" className="absolute inset-0 cursor-default" onClick={onClose} />
+      <div className="relative w-full max-w-2xl rounded-2xl bg-white p-5 shadow-2xl">
+        <button type="button" onClick={onClose} className="absolute right-4 top-4 rounded-lg p-1.5 text-[#5a6a82] hover:bg-[#f0f2f0]" aria-label="Cerrar">
+          <X size={16} />
+        </button>
+        <div className="text-[10px] font-black uppercase tracking-widest text-[#7a5b00]">Historial del stock informado</div>
+        <h2 className="mt-1 pr-8 text-base font-black text-[#10233f]">
+          {row.clientCode}
+          {row.product ? <span className="font-semibold text-[#425979]"> · {row.product}</span> : null}
+        </h2>
+        <p className="mt-0.5 text-[11px] text-[#5a6a82]">
+          Hoy: <b className="text-[#10233f]">{row.reportedStock ?? "sin informar"}</b> · se guardan los últimos 30 cambios, desde el 04/12/2026.
+        </p>
+        <div className="mt-3 max-h-[60vh] overflow-auto rounded-xl border border-[#e8eef5]">
+          <table className="w-full text-[11px]">
+            <thead className="sticky top-0 bg-[#fdf6de] text-left text-[10px] font-black uppercase text-[#7a5b00]">
+              <tr>
+                <th className="px-3 py-2">Fecha</th>
+                <th className="px-3 py-2">Quién</th>
+                <th className="px-3 py-2 text-right">Cambio</th>
+                <th className="px-3 py-2 text-right">Movimiento</th>
+                <th className="px-3 py-2">Cómo se escribió</th>
+              </tr>
+            </thead>
+            <tbody>
+              {moves.map((move, index) => {
+                const { short, diff, change } = informadoMoveText(move);
+                return (
+                  <tr key={`${move.at}-${index}`} className="border-t border-[#eef2f7]">
+                    <td className="whitespace-nowrap px-3 py-1.5 tabular-nums text-[#425979]">{informadoWhen(move.at)}</td>
+                    <td className="px-3 py-1.5 font-bold text-[#334b6b]">{informadoWho(move.user)}</td>
+                    <td className="whitespace-nowrap px-3 py-1.5 text-right tabular-nums">{change}</td>
+                    <td className={`px-3 py-1.5 text-right font-black tabular-nums ${diff === null ? "text-[#5a6a82]" : diff < 0 ? "text-[#b7433f]" : "text-[#0b5bbb]"}`}>{short}</td>
+                    <td className="px-3 py-1.5 font-mono text-[#425979]">{move.detail && move.detail !== String(move.after) ? move.detail : "—"}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ─── Columns ──────────────────────────────────────────────────────────────────
 
 type GroupKey = "info" | "mov" | "urbano" | "informado" | "canjes" | "necesidad" | "costos";
@@ -122,7 +198,7 @@ const COLUMN_META: Record<ConfigurableColumn, { group: GroupKey; width: number; 
   pendingDeliveries: { group: "mov", width: 72, sum: true },
   urbanoStock: { group: "urbano", width: 72, sum: true },
   urbanoDifference: { group: "urbano", width: 72, sum: true, title: "Stock Urbano menos stock real" },
-  reportedStock: { group: "informado", width: 80, sum: true },
+  reportedStock: { group: "informado", width: 104, sum: true },
   webAvailable: { group: "informado", width: 72, sum: true },
   adjustment: { group: "informado", width: 72, sum: true },
   canjesBna: { group: "canjes", width: 64, sum: true, title: "Canjes por Banco Nación (Tienda BNA 1, 2 y 3)" },
@@ -194,6 +270,9 @@ export function StockWorkspace() {
   const [typeChoice, setTypeChoice] = useState<TypeFilter>("");
   const [savingType, setSavingType] = useState(false);
   const [notice, setNotice] = useState("");
+  // Código del que se está viendo el historial del informado.
+  const [historyRow, setHistoryRow] = useState<StockRow | null>(null);
+  const closeHistory = useCallback(() => setHistoryRow(null), []);
   // Informados que quedaron solo en este navegador y difieren de los de la base.
   const [localEdits, setLocalEdits] = useState<Record<string, number>>({});
   const withType = usesCodeType(client);
@@ -430,16 +509,10 @@ export function StockWorkspace() {
   }
 
   function informadoTitle(row: StockRow) {
-    const when = (at: string) => new Date(at).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" });
-    const who = (user: string) => user.split("@")[0];
-    const history = (row.reportedHistory ?? []).map((move) => {
-      const diff = move.before !== null && move.after !== null ? move.after - move.before : null;
-      const change = `${move.before ?? "vacío"} → ${move.after ?? "vacío"}${diff ? ` (${diff > 0 ? "+" : ""}${diff})` : ""}`;
-      const written = move.detail && move.detail !== String(move.after) ? `, escrito "${move.detail}"` : "";
-      return `${when(move.at)} · ${who(move.user)}: ${change}${written}`;
-    });
+    const when = informadoWhen;
+    const who = informadoWho;
     const help = "Podés escribir el número, una cuenta (73-15) o un movimiento (+6, -15).";
-    if (history.length) return `Historial:\n${history.join("\n")}\n\n${help}${informadoByIncome(client) ? (row.reportedBy?.fixed ? "\nNúmero fijo: no sube con las entregas. Borralo para que vuelva al ingreso físico." : "\nSube solo con cada ingreso físico.") : ""}`;
+    if (row.reportedHistory?.length) return `${help} El historial se abre con la marca de al lado.${informadoByIncome(client) ? (row.reportedBy?.fixed ? "\nNúmero fijo: no sube con las entregas. Borralo para que vuelva al ingreso físico." : "\nSube solo con cada ingreso físico.") : ""}`;
     const by = row.reportedBy
       ? `Cambiado por ${who(row.reportedBy.user)} el ${when(row.reportedBy.at)}. `
       : "";
@@ -662,13 +735,16 @@ export function StockWorkspace() {
       case "reportedStock":
         return (
           <td key={key} className={`border-b border-[#e8eef5] ${tint} px-1 py-1`}>
-            <InformadoInput
-              label={`Stock informado de ${row.clientCode}`}
-              title={informadoTitle(row)}
-              value={row.reportedStock}
-              onSave={(quantity, detail) => void saveReportedStock([{ code: row.clientCode, quantity, previous: row.reportedStock, detail }])}
-              onError={setNotice}
-            />
+            <div className="flex items-center gap-1">
+              {row.reportedHistory?.[0] && <InformadoMoveBadge move={row.reportedHistory[0]} onOpen={() => setHistoryRow(row)} />}
+              <InformadoInput
+                label={`Stock informado de ${row.clientCode}`}
+                title={informadoTitle(row)}
+                value={row.reportedStock}
+                onSave={(quantity, detail) => void saveReportedStock([{ code: row.clientCode, quantity, previous: row.reportedStock, detail }])}
+                onError={setNotice}
+              />
+            </div>
           </td>
         );
       case "webAvailable":
@@ -1055,6 +1131,9 @@ export function StockWorkspace() {
             : ""}
         </div>
       </section>
+      {historyRow && (
+        <InformadoHistoryDialog row={rows.find((row) => row.clientCode === historyRow.clientCode) ?? historyRow} onClose={closeHistory} />
+      )}
     </>
   );
 }

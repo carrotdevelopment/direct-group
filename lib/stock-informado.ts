@@ -8,6 +8,17 @@ export const informadoByIncome = (client: string) => BY_INCOME.has(client.trim()
 // Un cambio del informado: cuánto había y cuánto quedó (como se veía en pantalla), cómo se escribió y quién.
 export type InformadoMove = { before: number | null; after: number | null; detail: string; user: string; at: string };
 
+// Cómo se muestra un cambio del informado: la marca corta de la celda ("-15", "+6", "nuevo", "borrado") y el
+// cambio completo ("73 → 58").
+export function informadoMoveText(move: Pick<InformadoMove, "before" | "after">) {
+  const show = (value: number | null) => (value === null ? "vacío" : String(value));
+  const change = `${show(move.before)} → ${show(move.after)}`;
+  if (move.after === null) return { short: "borrado", diff: null, change };
+  if (move.before === null) return { short: "nuevo", diff: null, change };
+  const diff = move.after - move.before;
+  return { short: diff > 0 ? `+${diff}` : String(diff), diff, change };
+}
+
 export type SavedInformado = { quantity: number | null; overIncome: boolean; updatedBy: string; updatedAt: string; history?: InformadoMove[] };
 
 // null = nadie lo informó: se muestra vacío.
