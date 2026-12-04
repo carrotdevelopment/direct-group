@@ -26,6 +26,8 @@ export type StockRow = {
   // Lo que se le informó a la web del cliente (null = sin informar) y quién lo cambió por última vez.
   reportedStock: number | null;
   reportedBy?: { fixed: boolean; user: string; at: string } | null;
+  // Últimos cambios del informado, el más nuevo primero.
+  reportedHistory?: { before: number | null; after: number | null; detail: string; user: string; at: string }[];
   validity: number;
   transactionsPerDay: number;
   stockDays: number;

@@ -3,7 +3,7 @@ import { auth } from "@/auth";
 import { inClientScope } from "@/lib/client-scope";
 import { usesPostgres } from "@/lib/data-source";
 import { parseInformado } from "@/lib/stock-informado";
-import { saveInformado } from "@/lib/stock-informado-db";
+import { saveInformado, type InformadoChange } from "@/lib/stock-informado-db";
 import { checkApiAccess, clientForbidden, currentClientScope } from "@/server/lib/access";
 
 export const runtime = "nodejs";
@@ -21,14 +21,17 @@ export async function POST(request: Request) {
   if (!Array.isArray(input) || !input.length || input.length > 5000) {
     return NextResponse.json({ message: "Faltan los códigos." }, { status: 400 });
   }
-  const values: { code: string; quantity: number | null }[] = [];
-  for (const raw of input as ({ code?: unknown; quantity?: unknown } | null)[]) {
+  const values: InformadoChange[] = [];
+  for (const raw of input as ({ code?: unknown; quantity?: unknown; previous?: unknown; detail?: unknown } | null)[]) {
     const code = String(raw?.code ?? "").trim();
     const quantity = parseInformado(raw?.quantity);
     if (!code || quantity === undefined) {
       return NextResponse.json({ message: `El stock informado de ${code || "una fila"} no es un número entero.` }, { status: 400 });
     }
-    values.push({ code, quantity });
+    // Lo que había en pantalla y cómo se escribió: solo para el historial.
+    const previous = raw?.previous === undefined ? undefined : typeof raw.previous === "number" && Number.isFinite(raw.previous) ? raw.previous : null;
+    const detail = typeof raw?.detail === "string" ? raw.detail : undefined;
+    values.push({ code, quantity, previous, detail });
   }
   const user = (await auth())?.user;
   const saved = await saveInformado(client, values, user?.email || user?.name || "desconocido");

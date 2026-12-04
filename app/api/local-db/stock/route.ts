@@ -378,6 +378,7 @@ export async function GET(request: Request) {
       reportedBy: savedInformado
         ? { fixed: savedInformado.quantity !== null && !savedInformado.overIncome, user: savedInformado.updatedBy, at: savedInformado.updatedAt }
         : null,
+      reportedHistory: savedInformado?.history ?? [],
       urbanoStock: urbano ? urbano.quantity : null,
       urbanoDifference: urbano ? urbano.quantity - realStock : null,
       webAvailable,

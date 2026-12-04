@@ -680,6 +680,8 @@ model UrbanoShipper {
   name      String   @map("nombre") @db.VarChar(255)
   clients   String[] @map("clientes")
   active    Boolean  @default(true) @map("activo")
+  // false: depósito que no es de Urbano (Southpoint, de Santander). Sus pasajes no van en las planillas de Urbano.
+  urbano    Boolean  @default(true) @map("es_urbano")
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@map("urbano_shippers")

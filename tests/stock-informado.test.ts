@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseInformado, resolveInformado } from "@/lib/stock-informado";
+import { parseInformado, parseInformadoInput, resolveInformado } from "@/lib/stock-informado";
 import { stockCalc, type StockRow } from "@/lib/stock-table";
 
 describe("stock informado", () => {
@@ -13,6 +13,22 @@ describe("stock informado", () => {
   });
   it("lee enteros y vacíos, y no adivina", () => {
     expect(["31", "", null, "abc", "1.000", undefined].map(parseInformado)).toEqual([31, null, null, undefined, undefined, undefined]);
+  });
+  it("la celda acepta un número, una cuenta o un movimiento sobre lo que hay", () => {
+    expect(parseInformadoInput("58", 73)).toEqual({ value: 58, detail: "58" });
+    expect(parseInformadoInput("73-15", 73)).toEqual({ value: 58, detail: "73 - 15" });
+    expect(parseInformadoInput("10 + 63", null)).toEqual({ value: 73, detail: "10 + 63" });
+    expect(parseInformadoInput("-15", 73)).toEqual({ value: 58, detail: "73 - 15" });
+    expect(parseInformadoInput("+6", 58)).toEqual({ value: 64, detail: "58 + 6" });
+    expect(parseInformadoInput("−15", 73)).toEqual({ value: 58, detail: "73 - 15" });
+    expect(parseInformadoInput("+6", null)).toEqual({ value: 6, detail: "0 + 6" });
+    expect(parseInformadoInput("", 73)).toEqual({ value: null, detail: "Borrado" });
+  });
+  it("no adivina ni deja el informado en negativo", () => {
+    expect(parseInformadoInput("abc", 5)).toHaveProperty("error");
+    expect(parseInformadoInput("1.000", 5)).toHaveProperty("error");
+    expect(parseInformadoInput("73*2", 5)).toHaveProperty("error");
+    expect(parseInformadoInput("-15", 10)).toEqual({ error: "Queda en -5: el stock informado no puede ser negativo." });
   });
   it("sin informado no calcula disponible ni ajuste", () => {
     const row = { reportedStock: null, totalTransactions: 24, realStock: -4, transactionsPerDay: 0, theoreticalStock: 16, packageSize: 1 } as StockRow;

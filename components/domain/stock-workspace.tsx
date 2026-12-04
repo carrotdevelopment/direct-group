@@ -11,7 +11,7 @@ import {
   nextSort, sortLines, stockCalc, sumColumn, stockExportFileName, stockExportSheet, STICKY_STOCK_COLUMNS, STOCK_COLUMNS,
   type BalanceFilter, type StockColumn, type StockLine, type StockRow, type StockSort, type TypeFilter,
 } from "@/lib/stock-table";
-import { informadoByIncome, parseInformado, resolveInformado, type SavedInformado } from "@/lib/stock-informado";
+import { informadoByIncome, parseInformadoInput, resolveInformado, type SavedInformado } from "@/lib/stock-informado";
 
 // Zoom de la tabla, en porcentaje. Se recuerda en este navegador.
 const ZOOM_MIN = 50;
@@ -59,13 +59,20 @@ function money(value: number) {
 }
 
 // Vacío = sin informar. Guarda al salir de la celda o con Enter; Escape deshace.
-function InformadoInput({ label, title, value, onSave }: { label: string; title: string; value: number | null; onSave: (value: number | null) => void }) {
+// Acepta un número, una cuenta ("73-15") o un movimiento sobre lo que hay ("+6", "-15"), como en el Excel.
+function InformadoInput({ label, title, value, onSave, onError }: {
+  label: string; title: string; value: number | null;
+  onSave: (value: number | null, detail: string) => void;
+  onError: (message: string) => void;
+}) {
   const [draft, setDraft] = useState<string | null>(null);
   function commit() {
     if (draft === null) return;
-    const next = parseInformado(draft);
     setDraft(null);
-    if (next !== undefined && next !== value) onSave(next);
+    if (draft.trim() === (value === null ? "" : String(value))) return;
+    const parsed = parseInformadoInput(draft, value);
+    if ("error" in parsed) onError(parsed.error);
+    else if (parsed.value !== value) onSave(parsed.value, parsed.detail);
   }
   return (
     <input
@@ -371,7 +378,7 @@ export function StockWorkspace() {
 
   // ── Edit reported stock ───────────────────────────────────────────────────
 
-  async function saveReportedStock(values: { code: string; quantity: number | null }[]) {
+  async function saveReportedStock(values: { code: string; quantity: number | null; previous?: number | null; detail?: string }[]) {
     setNotice("");
     try {
       const response = await fetch("/api/local-db/stock/informado", {
@@ -386,10 +393,13 @@ export function StockWorkspace() {
         current.map((row) => {
           const item = saved[row.clientCode.trim().toLowerCase()];
           if (!item) return row;
+          const change = values.find((value) => value.code.trim().toLowerCase() === row.clientCode.trim().toLowerCase());
+          const move = { before: change?.previous ?? row.reportedStock, after: resolveInformado(client, item, row.physicalIncome), detail: change?.detail ?? "", user: item.updatedBy, at: item.updatedAt };
           return {
             ...row,
-            reportedStock: resolveInformado(client, item, row.physicalIncome),
+            reportedStock: move.after,
             reportedBy: { fixed: item.quantity !== null && !item.overIncome, user: item.updatedBy, at: item.updatedAt },
+            reportedHistory: [move, ...(row.reportedHistory ?? [])].slice(0, 30),
           };
         }),
       );
@@ -415,8 +425,18 @@ export function StockWorkspace() {
   }
 
   function informadoTitle(row: StockRow) {
+    const when = (at: string) => new Date(at).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" });
+    const who = (user: string) => user.split("@")[0];
+    const history = (row.reportedHistory ?? []).map((move) => {
+      const diff = move.before !== null && move.after !== null ? move.after - move.before : null;
+      const change = `${move.before ?? "vacío"} → ${move.after ?? "vacío"}${diff ? ` (${diff > 0 ? "+" : ""}${diff})` : ""}`;
+      const written = move.detail && move.detail !== String(move.after) ? `, escrito "${move.detail}"` : "";
+      return `${when(move.at)} · ${who(move.user)}: ${change}${written}`;
+    });
+    const help = "Podés escribir el número, una cuenta (73-15) o un movimiento (+6, -15).";
+    if (history.length) return `Historial:\n${history.join("\n")}\n\n${help}${informadoByIncome(client) ? (row.reportedBy?.fixed ? "\nNúmero fijo: no sube con las entregas. Borralo para que vuelva al ingreso físico." : "\nSube solo con cada ingreso físico.") : ""}`;
     const by = row.reportedBy
-      ? `Cambiado por ${row.reportedBy.user} el ${new Date(row.reportedBy.at).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" })}. `
+      ? `Cambiado por ${who(row.reportedBy.user)} el ${when(row.reportedBy.at)}. `
       : "";
     if (!informadoByIncome(client)) return by || "Sin informar";
     return row.reportedBy?.fixed
@@ -641,7 +661,8 @@ export function StockWorkspace() {
               label={`Stock informado de ${row.clientCode}`}
               title={informadoTitle(row)}
               value={row.reportedStock}
-              onSave={(quantity) => void saveReportedStock([{ code: row.clientCode, quantity }])}
+              onSave={(quantity, detail) => void saveReportedStock([{ code: row.clientCode, quantity, previous: row.reportedStock, detail }])}
+              onError={setNotice}
             />
           </td>
         );

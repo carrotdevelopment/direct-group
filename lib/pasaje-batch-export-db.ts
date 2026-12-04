@@ -23,6 +23,12 @@ async function shipperLookup() {
   };
 }
 
+// Depósitos que no son de Urbano (Southpoint): los pasajes que salen de ahí no van en las planillas de Urbano.
+async function nonUrbanoShippers() {
+  const shippers = await excelPostgres.urbanoShipper.findMany({ where: { urbano: false }, select: { code: true } });
+  return new Set(shippers.map((shipper) => shipper.code.trim().toLowerCase()));
+}
+
 function toExport(pasaje: PasajeRequest, shipperOf: (client: string) => string): ExportPasaje {
   const description = pasaje.product || pasaje.uniqueCode;
   return {
@@ -80,9 +86,10 @@ async function assignUrbanoCertificates(pasajes: PasajeRequest[], dateOf: (pasaj
 const ACTIVE = { not: "rejected" };
 
 // Shippers y clientes de origen de un grupo de pasajes, con cuántos pasajes tiene cada uno.
-function originsOf(rows: ExportPasaje[]) {
+function originsOf(rows: ExportPasaje[], outside: Set<string>) {
   const origins = new Map<string, { shipper: string; client: string; count: number }>();
   for (const row of rows) {
+    if (outside.has(row.fromShipper.trim().toLowerCase())) continue;
     const key = `${row.fromShipper}|${row.fromClient}`;
     const current = origins.get(key) ?? { shipper: row.fromShipper, client: row.fromClient, count: 0 };
     origins.set(key, { ...current, count: current.count + 1 });
@@ -98,7 +105,7 @@ export async function listPasajeBatches(actor: PasajeActor) {
     take: 30,
     include: { pasajes: { where: { status: ACTIVE }, orderBy: order } },
   });
-  const shipperOf = await shipperLookup();
+  const [shipperOf, outside] = await Promise.all([shipperLookup(), nonUrbanoShippers()]);
   return batches
     .filter((batch) => batch.pasajes.some((pasaje) => canSeePasaje(actor, pasaje)))
     .map((batch) => {
@@ -112,7 +119,7 @@ export async function listPasajeBatches(actor: PasajeActor) {
         count: rows.length,
         units: rows.reduce((sum, row) => sum + row.quantity, 0),
         destinations: [...new Set(batch.pasajes.map((pasaje) => pasaje.toClient))],
-        origins: originsOf(rows),
+        origins: originsOf(rows, outside),
       };
     })
     .filter((batch) => batch.count > 0);
@@ -154,8 +161,13 @@ async function pasajesExcel(
   pasajes: PasajeRequest[], requestDate: string, dateOf: (pasaje: PasajeRequest) => string,
   format: string, shipper: string, client: string,
 ) {
-  const shipperOf = await shipperLookup();
-  const rows = pasajes.map((pasaje) => toExport(pasaje, shipperOf));
+  const [shipperOf, outside] = await Promise.all([shipperLookup(), nonUrbanoShippers()]);
+  // Los pasajes que salen de un depósito que no es de Urbano (Southpoint) no van en nada de lo que se le manda.
+  const all = pasajes.map((pasaje) => ({ pasaje, row: toExport(pasaje, shipperOf) }));
+  const kept = all.filter(({ row }) => !outside.has(row.fromShipper.trim().toLowerCase()));
+  if (kept.length === 0) throw new PasajeAjusteError("Estos pasajes salen de Southpoint y no van a Urbano.", 404);
+  pasajes = kept.map(({ pasaje }) => pasaje);
+  const rows = kept.map(({ row }) => row);
 
   if (format === "correo") {
     const bytes = buildRequestWorkbook(await readRequestTemplate(), requestRows(rows), requestDate);
@@ -219,14 +231,14 @@ async function rangePasajes(actor: PasajeActor, from: string, to: string) {
 // Resumen para la pantalla: cuántos pasajes entran y los shippers de origen para las planillas de Urbano.
 export async function pasajeRangeSummary(actor: PasajeActor, from: string, to: string) {
   const pasajes = await rangePasajes(actor, from, to);
-  const shipperOf = await shipperLookup();
+  const [shipperOf, outside] = await Promise.all([shipperLookup(), nonUrbanoShippers()]);
   const rows = pasajes.map((pasaje) => toExport(pasaje, shipperOf));
   return {
     from,
     to,
     count: rows.length,
     units: rows.reduce((sum, row) => sum + row.quantity, 0),
-    origins: originsOf(rows),
+    origins: originsOf(rows, outside),
     destinations: [...new Set(pasajes.map((pasaje) => pasaje.toClient))],
   };
 }

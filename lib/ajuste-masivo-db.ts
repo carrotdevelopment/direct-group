@@ -27,12 +27,19 @@ export async function previewAjustes(clientInput: unknown, rowsInput: unknown, m
       reason: text(item.reason),
     };
   });
+  // También los códigos inactivos: para restar el stock que les quedó y dejarlos en cero. Si el mismo código
+  // está activo e inactivo, vale el activo.
   const codes = await excelPostgres.excelClientCode.findMany({
-    where: { client: { equals: client, mode: "insensitive" }, active: true, voidedAt: null },
-    select: { client: true, clientCode: true, uniqueCode: true },
+    where: { client: { equals: client, mode: "insensitive" }, voidedAt: null },
+    select: { client: true, clientCode: true, uniqueCode: true, active: true },
     orderBy: [{ assignmentYear: "asc" }, { assignmentMonth: "asc" }],
   });
-  const mappings = new Map(codes.map((code) => [text(code.clientCode).toLowerCase(), code]));
+  const mappings = new Map<string, (typeof codes)[number]>();
+  for (const code of codes) {
+    const key = text(code.clientCode).toLowerCase();
+    const current = mappings.get(key);
+    if (!current || (!current.active && code.active)) mappings.set(key, code);
+  }
   const found = input.flatMap((item) => mappings.get(item.clientCode.toLowerCase()) ?? []);
   const uniqueCodes = [...new Set(found.map((code) => text(code.uniqueCode)).filter(Boolean))];
   const [products, stocks] = await Promise.all([
@@ -48,7 +55,9 @@ export async function previewAjustes(clientInput: unknown, rowsInput: unknown, m
     const errors: string[] = [];
     const warnings: string[] = [];
     if (!item.clientCode) errors.push("Falta el código.");
-    else if (!mapping) errors.push(`${client} no tiene activo el código ${item.clientCode}.`);
+    else if (!mapping) errors.push(`${client} no tiene el código ${item.clientCode}.`);
+    else if (!mapping.active && mode === "suma") errors.push(`El código ${item.clientCode} está inactivo: a un código inactivo solo se le puede restar stock.`);
+    else if (!mapping.active) warnings.push("Código inactivo: el ajuste le resta el stock que le quedó.");
     if (item.quantity === null) errors.push(item.rawQuantity ? `La cantidad "${item.rawQuantity}" no es un número entero.` : "Falta la cantidad.");
     else if (item.quantity <= 0) errors.push(mode === "suma" ? "Acá solo se suma stock: para restar, usá Ajustes masivos de Egresos." : "La cantidad va sin signo: acá siempre resta stock.");
     if (!item.reason) errors.push("Falta el motivo.");

@@ -556,8 +556,8 @@ function ConfigPanel({ config, onChange, onClose }: {
 
 const INITIAL_ROWS = 5;
 
-function CargaOtrasOp({ cliente, cfg, validCodes, productByCode, onSave, onCancel }: {
-  cliente: string; cfg: ClienteConfig; validCodes: Set<string>; productByCode: Record<string, string>; onSave: (l: Omit<Lote, "id">) => void; onCancel: () => void;
+function CargaOtrasOp({ cliente, cfg, validCodes: activeCodes, inactiveCodes, productByCode, onSave, onCancel }: {
+  cliente: string; cfg: ClienteConfig; validCodes: Set<string>; inactiveCodes: Set<string>; productByCode: Record<string, string>; onSave: (l: Omit<Lote, "id">) => void; onCancel: () => void;
 }) {
   const [tipo,       setTipo]       = useState<Exclude<TipoEgreso, "CANJE"> | null>(null);
   const [rows,       setRows]       = useState<GridRow[]>([]);
@@ -646,6 +646,11 @@ function CargaOtrasOp({ cliente, cfg, validCodes, productByCode, onSave, onCance
   function toggleAll() { setSelected(selected.size === rows.length ? new Set() : new Set(rows.map((r) => r._id))); }
   function delSelected() { setRows((p) => p.filter((r) => !selected.has(r._id))); setSelected(new Set()); }
 
+  // En Robo/Ajuste también valen los códigos inactivos, para restarles el stock que les quedó.
+  const validCodes = useMemo(
+    () => (tipo === "ROBO_AJUSTE" ? new Set([...activeCodes, ...inactiveCodes]) : activeCodes),
+    [tipo, activeCodes, inactiveCodes],
+  );
   const validations = rows.map((r) => validateRow(r, cols, validCodes));
   const hasErrors   = validations.some((v) => v.missing || v.invalidCode);
   const filledRows  = rows.filter((r) => cols.some((c) => c.key !== "fecha" && r[c.key]?.trim()));
@@ -1055,7 +1060,11 @@ function FlatHistoryTable({ lotes, configs, cliente, batch, batchLabel, onClearB
   }, [search, onSearchChange]);
   const [sortCol,      setSortCol]      = useState<string>("fecha");
   const [sortDir,      setSortDir]      = useState<SortDir>("desc");
-  const [selected,     setSelected]     = useState<Set<string>>(new Set());
+  // Filas tildadas, guardadas enteras: la selección se mantiene al buscar, filtrar o cambiar de página, y se
+  // va sumando. Se vacía al cambiar de cliente.
+  const [selected,     setSelected]     = useState<Map<string, FlatRow>>(new Map());
+  const [selectedOf,   setSelectedOf]   = useState(cliente);
+  if (selectedOf !== cliente) { setSelectedOf(cliente); setSelected(new Map()); }
   const [visibleCols,  setVisibleCols]  = useState<string[]>([]);
   const [colPickerOpen, setColPickerOpen] = useState(false);
   const [colSaveState, setColSaveState] = useState<"" | "saving" | "saved" | "error">("");
@@ -1209,19 +1218,23 @@ function FlatHistoryTable({ lotes, configs, cliente, batch, batchLabel, onClearB
   const pageCount = Math.max(1, Math.ceil(filtered.length / EGRESS_PAGE));
   const pageRows = filtered.slice(page * EGRESS_PAGE, (page + 1) * EGRESS_PAGE);
 
-  // Se vuelve a pedir el rango al servidor porque la grilla carga como máximo 5.000 filas.
   // "billing": el formato de la planilla de facturación del cliente, solo con los canjes.
   async function exportHistory(format: "full" | "billing" = "full") {
     setExporting(true);
     setExportError("");
     try {
-      const query = new URLSearchParams({ client: cliente, from: rangeFrom, to: rangeTo, by: dateBy, limit: String(EGRESS_EXPORT_MAX_ROWS), export: "1" });
-      if (batch) query.set("batch", batch);
-      if (search.trim().length >= 3) query.set("q", search.trim());
-      const response = await fetch(`/api/local-db/egresos?${query}`);
-      const data = (await response.json()) as { rows?: Record<string, unknown>[]; message?: string };
-      if (!response.ok) throw new Error(data.message || "No se pudo leer el historial de egresos.");
-      const filteredRows = applyFilters(flatten(excelRowsToLotes(data.rows ?? [], cliente)));
+      // Con filas tildadas se exportan solo esas; si no, todo el rango (se vuelve a pedir al servidor porque la
+      // grilla carga como máximo 5.000 filas).
+      let filteredRows: FlatRow[] = selectedRows;
+      if (selectedRows.length === 0) {
+        const query = new URLSearchParams({ client: cliente, from: rangeFrom, to: rangeTo, by: dateBy, limit: String(EGRESS_EXPORT_MAX_ROWS), export: "1" });
+        if (batch) query.set("batch", batch);
+        if (search.trim().length >= 3) query.set("q", search.trim());
+        const response = await fetch(`/api/local-db/egresos?${query}`);
+        const data = (await response.json()) as { rows?: Record<string, unknown>[]; message?: string };
+        if (!response.ok) throw new Error(data.message || "No se pudo leer el historial de egresos.");
+        filteredRows = applyFilters(flatten(excelRowsToLotes(data.rows ?? [], cliente)));
+      }
       const rows = format === "billing" ? filteredRows.filter((row) => row.tipo === "CANJE") : filteredRows;
       if (rows.length === 0) throw new Error(format === "billing" ? "No hay canjes para exportar con estos filtros." : "No hay filas para exportar con estos filtros.");
       const exportRows = rows.map((row) => ({ ...row, tipoLabel: TIPO_LABELS[row.tipo] }));
@@ -1257,10 +1270,10 @@ function FlatHistoryTable({ lotes, configs, cliente, batch, batchLabel, onClearB
 
   const allSelected = filtered.length > 0 && filtered.every((r) => selected.has(r.key));
   function toggleAll() {
-    if (allSelected) setSelected((s) => { const n = new Set(s); filtered.forEach((r) => n.delete(r.key)); return n; });
-    else             setSelected((s) => { const n = new Set(s); filtered.forEach((r) => n.add(r.key)); return n; });
+    if (allSelected) setSelected((s) => { const n = new Map(s); filtered.forEach((r) => n.delete(r.key)); return n; });
+    else             setSelected((s) => { const n = new Map(s); filtered.forEach((r) => n.set(r.key, r)); return n; });
   }
-  function toggleRow(key: string) { setSelected((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n; }); }
+  function toggleRow(row: FlatRow) { setSelected((s) => { const n = new Map(s); if (n.has(row.key)) n.delete(row.key); else n.set(row.key, row); return n; }); }
   function toggleSort(col: string) {
     if (sortCol === col) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
     else { setSortCol(col); setSortDir("desc"); }
@@ -1313,7 +1326,11 @@ function FlatHistoryTable({ lotes, configs, cliente, batch, batchLabel, onClearB
     });
   }
 
-  const selectedRows = filtered.filter((r) => selected.has(r.key));
+  // Las tildadas, con sus datos al día si la fila sigue cargada (por si se editó después de tildarla).
+  const currentByKey = useMemo(() => new Map(allFlat.map((r) => [r.key, r])), [allFlat]);
+  const selectedRows = useMemo(() => [...selected.values()].map((r) => currentByKey.get(r.key) ?? r), [selected, currentByKey]);
+  const visibleKeys = useMemo(() => new Set(filtered.map((r) => r.key)), [filtered]);
+  const hiddenSelected = selectedRows.filter((r) => !visibleKeys.has(r.key)).length;
 
   const thS = "border-b border-[#dbe4ef] px-3 py-3 text-[11px] font-bold uppercase tracking-wide text-[#334b6b] whitespace-nowrap";
   function SortTh({ col, label }: { col: string; label: string }) {
@@ -1408,19 +1425,26 @@ function FlatHistoryTable({ lotes, configs, cliente, batch, batchLabel, onClearB
             <Trash2 size={11} /> Inactivar {selectedRows.length} {selectedRows.length === 1 ? "fila" : "filas"}
           </button>
         )}
+        {selectedRows.length > 0 && (
+          <span className="flex items-center gap-1.5 text-[11px] text-[#334b6b]">
+            <strong>{selectedRows.length.toLocaleString("es-AR")} {selectedRows.length === 1 ? "tildada" : "tildadas"}</strong>
+            {hiddenSelected > 0 && <span className="text-[#5a6a82]">({hiddenSelected.toLocaleString("es-AR")} fuera de esta búsqueda)</span>}
+            <button type="button" onClick={() => setSelected(new Map())} className="font-bold text-[#0b5bbb] hover:underline">Destildar todo</button>
+          </span>
+        )}
         {exportError && <span role="alert" className="ml-auto text-[11px] font-bold text-[#b7433f]">{exportError}</span>}
-        <button type="button" disabled={exporting || !desde || !hasta} onClick={() => void exportHistory()}
-          title="Descarga en Excel las filas de las fechas y filtros elegidos, con todas las columnas del archivo"
+        <button type="button" disabled={exporting || (selectedRows.length === 0 && (!desde || !hasta))} onClick={() => void exportHistory()}
+          title={selectedRows.length > 0 ? "Descarga en Excel solo las filas tildadas, con todas las columnas del archivo" : "Descarga en Excel las filas de las fechas y filtros elegidos, con todas las columnas del archivo"}
           className={`${exportError ? "" : "ml-auto "}flex items-center gap-1.5 rounded-md border border-[#dbe4ef] bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#5a6a82] hover:border-[#0b5bbb] hover:text-[#0b5bbb] disabled:cursor-not-allowed disabled:opacity-50`}>
           <Download size={12} />
-          {exporting ? "Exportando…" : "Exportar Excel"}
+          {exporting ? "Exportando…" : selectedRows.length > 0 ? "Exportar tildadas" : "Exportar Excel"}
         </button>
         {hasBillingExport(cliente) && (
-          <button type="button" disabled={exporting || !desde || !hasta} onClick={() => void exportHistory("billing")}
-            title="Descarga los canjes de las fechas y filtros elegidos con las columnas, los títulos y el orden de la planilla de facturación"
+          <button type="button" disabled={exporting || (selectedRows.length === 0 && (!desde || !hasta))} onClick={() => void exportHistory("billing")}
+            title={selectedRows.length > 0 ? "Descarga los canjes tildados con las columnas, los títulos y el orden de la planilla de facturación" : "Descarga los canjes de las fechas y filtros elegidos con las columnas, los títulos y el orden de la planilla de facturación"}
             className="flex items-center gap-1.5 rounded-md border border-[#dbe4ef] bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#5a6a82] hover:border-[#0b5bbb] hover:text-[#0b5bbb] disabled:cursor-not-allowed disabled:opacity-50">
             <Download size={12} />
-            Exportar para facturar
+            {selectedRows.length > 0 ? "Facturar tildadas" : "Exportar para facturar"}
           </button>
         )}
         <div className="relative" ref={colPickerRef}>
@@ -1463,7 +1487,7 @@ function FlatHistoryTable({ lotes, configs, cliente, batch, batchLabel, onClearB
               {pageRows.map((row) => (
                 <tr key={row.key} className={selected.has(row.key) ? "bg-[#edf4fc]" : "hover:bg-[#f8fafd]"}>
                   <td className="sticky left-0 z-10 border-b border-[#e1e8f1] bg-inherit px-3 py-2">
-                    <input type="checkbox" checked={selected.has(row.key)} onChange={() => toggleRow(row.key)} aria-label="Seleccionar fila" className="accent-[#0b5bbb]" />
+                    <input type="checkbox" checked={selected.has(row.key)} onChange={() => toggleRow(row)} aria-label="Seleccionar fila" className="accent-[#0b5bbb]" />
                   </td>
                   <td className="sticky left-8 z-10 border-b border-[#e1e8f1] bg-inherit px-2 py-2">
                     <div className="flex items-center gap-1">
@@ -1550,7 +1574,7 @@ function FlatHistoryTable({ lotes, configs, cliente, batch, batchLabel, onClearB
             <Button variant="secondary" onClick={() => setDeleteTarget(null)}>Cancelar</Button>
             <Button onClick={() => {
               onDeleteRows(deleteTarget.map((r) => ({ loteId: r.loteId, rowIdx: r.rowIdx })));
-              setSelected((s) => { const n = new Set(s); deleteTarget.forEach((r) => n.delete(r.key)); return n; });
+              setSelected((s) => { const n = new Map(s); deleteTarget.forEach((r) => n.delete(r.key)); return n; });
               setDeleteTarget(null);
             }} className="bg-[#b7433f] hover:bg-[#922e2b] focus:ring-[#f5d4d4]">
               <Trash2 size={15} /> Inactivar
@@ -1650,6 +1674,7 @@ export function EgressWorkspace() {
   const [status,  setStatus]  = useState("Leyendo egresos desde PostgreSQL...");
   const [saving,  setSaving]  = useState(false);
   const [validCodesByClient, setValidCodesByClient] = useState<Record<string, string[]>>({});
+  const [inactiveCodesByClient, setInactiveCodesByClient] = useState<Record<string, string[]>>({});
   const [productByCodeByClient, setProductByCodeByClient] = useState<Record<string, Record<string, string>>>({});
   const onSearchChange = useCallback((search: string) => {
     setHistorySearch(search);
@@ -1748,19 +1773,28 @@ export function EgressWorkspace() {
       ]) => {
         const names = new Map((productData.products ?? []).map((product) => [product.code.trim().toLowerCase(), product.name]));
         const grouped: Record<string, string[]> = {};
+        const inactive: Record<string, string[]> = {};
         const products: Record<string, Record<string, string>> = {};
         for (const mapping of data.mappings ?? []) {
-          if (!mapping.active || !mapping.clientCode) continue;
+          if (!mapping.clientCode) continue;
           const code = mapping.clientCode.toLowerCase();
+          if (!mapping.active) {
+            inactive[mapping.client] = [...(inactive[mapping.client] ?? []), code];
+            continue;
+          }
           grouped[mapping.client] = [...(grouped[mapping.client] ?? []), code];
           const name = names.get(mapping.uniqueCode?.trim().toLowerCase() ?? "");
           if (name) (products[mapping.client] ??= {})[code] = name;
         }
         setValidCodesByClient(grouped);
+        setInactiveCodesByClient(inactive);
         setProductByCodeByClient(products);
       })
       .catch(() => undefined);
   }, []);
+
+  const activeCodeSet = useMemo(() => new Set(validCodesByClient[cliente] ?? []), [validCodesByClient, cliente]);
+  const inactiveCodeSet = useMemo(() => new Set(inactiveCodesByClient[cliente] ?? []), [inactiveCodesByClient, cliente]);
 
   async function addLote(data: Omit<Lote, "id">) {
     setSaving(true);
@@ -1956,7 +1990,7 @@ export function EgressWorkspace() {
           onChange={(c) => void saveConfig(c)}
           onClose={() => setView("list")} />
       )}
-      {view === "ops"   && <CargaOtrasOp cliente={cliente} cfg={cfg} validCodes={new Set(validCodesByClient[cliente] ?? [])} productByCode={productByCodeByClient[cliente] ?? {}} onSave={addLote} onCancel={() => setView("list")} />}
+      {view === "ops"   && <CargaOtrasOp cliente={cliente} cfg={cfg} validCodes={activeCodeSet} inactiveCodes={inactiveCodeSet} productByCode={productByCodeByClient[cliente] ?? {}} onSave={addLote} onCancel={() => setView("list")} />}
       {view === "canje" && <CargaCanjeForm config={cfg} codesByClient={validCodesByClient} onSave={addLote} onCancel={() => setView("list")} />}
 
       <EgressBulkDeactivate key={cliente} client={cliente} batches={batches} onComplete={() => loadEgresses(cliente)}

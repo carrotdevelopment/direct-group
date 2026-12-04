@@ -100,14 +100,19 @@ export function AjusteMasivoModal({
 
   const nameByCode = useMemo(() => {
     const productNames = new Map(products.map((product) => [product.code.toLowerCase(), product.name]));
-    const result = new Map<string, { code: string; name: string }>();
+    const result = new Map<string, { code: string; name: string; inactive: boolean }>();
+    // Al restar se ofrecen también los códigos inactivos, para dejar en cero el stock que les quedó.
     for (const mapping of mappings) {
-      if (!mapping.active || mapping.client.trim().toLowerCase() !== client.trim().toLowerCase()) continue;
+      if (mapping.client.trim().toLowerCase() !== client.trim().toLowerCase()) continue;
+      if (!mapping.active && mode !== "resta") continue;
       const code = mapping.clientCode.trim();
-      result.set(code.toLowerCase(), { code, name: productNames.get(mapping.uniqueCode.trim().toLowerCase()) ?? mapping.uniqueCode });
+      const current = result.get(code.toLowerCase());
+      if (current && !current.inactive) continue;
+      const name = productNames.get(mapping.uniqueCode.trim().toLowerCase()) ?? mapping.uniqueCode;
+      result.set(code.toLowerCase(), { code, name: mapping.active ? name : `${name} (código inactivo)`, inactive: !mapping.active });
     }
     return result;
-  }, [mappings, products, client]);
+  }, [mappings, products, client, mode]);
 
   function editCell(rowIndex: number, col: number, value: string) {
     setGrid((current) => current.map((row, index) => (index === rowIndex ? row.map((cell, c) => (c === col ? value : cell)) : row)));

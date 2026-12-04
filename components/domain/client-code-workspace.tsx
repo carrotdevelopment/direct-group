@@ -14,6 +14,7 @@ import { PageHeader } from "@/components/domain/page-header";
 import { MasterChangesButton } from "@/components/domain/master-changes-button";
 import { CODE_TYPE_LABEL, CODE_TYPES, type CodeType, usesCodeType } from "@/lib/code-type";
 import { inClientScope, useClientScope } from "@/lib/use-client-scope";
+import { blockedMessage, splitByStock, type CodeStockInfo } from "@/lib/client-code-deactivation";
 
 type Mapping = {
   id: string;
@@ -247,6 +248,9 @@ export function ClientCodeWorkspace() {
   const [historyActiveOnly, setHistoryActiveOnly] = useState(true);
   const [historyActionMessage, setHistoryActionMessage] = useState("");
   const [historyActionError, setHistoryActionError] = useState("");
+  // Códigos activos tildados en el historial, para desactivarlos juntos.
+  const [historySelected, setHistorySelected] = useState<Set<string>>(new Set());
+  const [checkingStock, setCheckingStock] = useState(false);
   const [draftSort, setDraftSort] = useState<DraftSort | null>(null);
   const [historySort, setHistorySort] = useState<HistorySort>({
     key: "assignedYear",
@@ -346,6 +350,12 @@ export function ClientCodeWorkspace() {
         (historyPage + 1) * HISTORY_PAGE_SIZE,
       ),
     [filteredHistory, historyPage],
+  );
+
+  const selectablePageRows = useMemo(() => historyPageRows.filter((m) => m.active && !m.voidedAt), [historyPageRows]);
+  const selectedHistoryMappings = useMemo(
+    () => mappings.filter((m) => historySelected.has(m.id) && m.active && !m.voidedAt),
+    [mappings, historySelected],
   );
 
   // Se puede asignar a meses futuros (hasta el año que viene), por ejemplo un catálogo que arranca el mes próximo.
@@ -895,26 +905,57 @@ export function ClientCodeWorkspace() {
     }
   }
 
-  function reviewHistoryDeactivation(mapping: Mapping) {
-    if (!mapping.active || mapping.voidedAt) return;
+  // Desactivar uno o varios códigos: antes se revisa el stock y los que tienen no se desactivan.
+  async function reviewHistoryDeactivation(list: Mapping[]) {
+    const candidates = list.filter((mapping) => mapping.active && !mapping.voidedAt);
+    if (candidates.length === 0) return;
     setHistoryActionMessage("");
     setHistoryActionError("");
+    const clients = [...new Set(candidates.map((mapping) => canonicalClient(mapping.client)))];
+    if (clients.length > 1) {
+      setHistoryActionError("Tildá códigos de un solo cliente por vez para desactivarlos.");
+      return;
+    }
+    setCheckingStock(true);
+    let stocks: Record<string, CodeStockInfo>;
+    try {
+      const response = await fetch("/api/local-db/client-codes/stock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ client: clients[0], codes: candidates.map((mapping) => mapping.clientCode) }),
+      });
+      const data = (await response.json()) as { stocks?: Record<string, CodeStockInfo>; message?: string };
+      if (!response.ok || !data.stocks) throw new Error(data.message || "No se pudo revisar el stock.");
+      stocks = data.stocks;
+    } catch (error) {
+      setHistoryActionError(error instanceof Error ? `${error.message} No se desactivó nada.` : "No se pudo revisar el stock. No se desactivó nada.");
+      return;
+    } finally {
+      setCheckingStock(false);
+    }
+    const { allowed, blocked } = splitByStock(candidates, stocks);
+    setHistoryActionError(blockedMessage(blocked));
+    if (allowed.length === 0) return;
+    const ids = new Set(allowed.map((mapping) => mapping.id));
     setPending({
-      changes: [
-        {
-          kind: "deactivated",
-          uniqueCode: mapping.uniqueCode,
-          clientCode: mapping.clientCode,
-        },
-      ],
+      changes: allowed.map((mapping) => ({
+        kind: "deactivated",
+        uniqueCode: mapping.uniqueCode,
+        clientCode: mapping.clientCode,
+      })),
       unchangedCount: 0,
       finalMappings: mappings.map((row) =>
-        row.id === mapping.id ? { ...row, active: false } : row,
+        ids.has(row.id) ? { ...row, active: false } : row,
       ),
-      client: canonicalClient(mapping.client),
+      client: clients[0],
       assignedMonth: currentMonth,
       assignedYear: currentYear,
       source: "history",
+    });
+    setHistorySelected((current) => {
+      const next = new Set(current);
+      ids.forEach((id) => next.delete(id));
+      return next;
     });
   }
 
@@ -1518,6 +1559,23 @@ export function ClientCodeWorkspace() {
             />
             Solo activas
           </label>
+          {selectedHistoryMappings.length > 0 && (
+            <div className="ml-auto flex items-center gap-2 text-[11px] text-[#334b6b]">
+              <strong>{selectedHistoryMappings.length} {selectedHistoryMappings.length === 1 ? "tildado" : "tildados"}</strong>
+              <button type="button" onClick={() => setHistorySelected(new Set())} className="font-bold text-[#0b5bbb] hover:underline">
+                Destildar
+              </button>
+              <button
+                type="button"
+                disabled={checkingStock}
+                onClick={() => void reviewHistoryDeactivation(selectedHistoryMappings)}
+                className="rounded-lg bg-[#fce9e8] px-2.5 py-1 font-extrabold text-[#a43d39] transition hover:bg-[#f5c2c1] disabled:opacity-60"
+                title="Se revisa el stock antes: los códigos con stock no se desactivan"
+              >
+                {checkingStock ? "Revisando stock..." : `Desactivar ${selectedHistoryMappings.length}`}
+              </button>
+            </div>
+          )}
         </div>
         {historyActionError && (
           <div className="border-b border-[#f2c9c7] bg-[#fce9e8] px-5 py-3 text-xs font-bold text-[#a43d39]">
@@ -1541,6 +1599,19 @@ export function ClientCodeWorkspace() {
           <table className="w-full min-w-[920px] text-left text-[11px]">
             <thead className="sticky top-0 z-[1]">
               <tr className="bg-[#edf4fc] font-bold text-[#334b6b]">
+                <th className="w-8 py-2 pl-4">
+                  <input
+                    type="checkbox"
+                    aria-label="Tildar los códigos activos de esta página"
+                    checked={selectablePageRows.length > 0 && selectablePageRows.every((m) => historySelected.has(m.id))}
+                    onChange={(e) => setHistorySelected((current) => {
+                      const next = new Set(current);
+                      selectablePageRows.forEach((m) => (e.target.checked ? next.add(m.id) : next.delete(m.id)));
+                      return next;
+                    })}
+                    className="h-4 w-4 accent-[#0b5bbb]"
+                  />
+                </th>
                 <th className="px-5 py-2">
                   {historyHeader("client", "Cliente")}
                 </th>
@@ -1564,7 +1635,23 @@ export function ClientCodeWorkspace() {
             </thead>
             <tbody className="divide-y divide-[#e7edf4]">
               {historyPageRows.map((m) => (
-                <tr key={m.id}>
+                <tr key={m.id} className={historySelected.has(m.id) ? "bg-[#edf4fc]" : undefined}>
+                  <td className="py-2 pl-4">
+                    {m.active && !m.voidedAt && (
+                      <input
+                        type="checkbox"
+                        aria-label={`Tildar ${m.clientCode}`}
+                        checked={historySelected.has(m.id)}
+                        onChange={() => setHistorySelected((current) => {
+                          const next = new Set(current);
+                          if (next.has(m.id)) next.delete(m.id);
+                          else next.add(m.id);
+                          return next;
+                        })}
+                        className="h-4 w-4 accent-[#0b5bbb]"
+                      />
+                    )}
+                  </td>
                   <td className="px-5 py-2 font-semibold text-[#10233f]">
                     {canonicalClient(m.client)}
                   </td>
@@ -1603,7 +1690,8 @@ export function ClientCodeWorkspace() {
                     ) : m.active ? (
                       <button
                         type="button"
-                        onClick={() => reviewHistoryDeactivation(m)}
+                        onClick={() => void reviewHistoryDeactivation([m])}
+                        disabled={checkingStock}
                         className="rounded-lg bg-[#fce9e8] px-2.5 py-1 text-[11px] font-extrabold text-[#a43d39] transition hover:bg-[#f5c2c1]"
                       >
                         Desactivar
@@ -1626,7 +1714,7 @@ export function ClientCodeWorkspace() {
               {!isLoadingDb && filteredHistory.length === 0 && (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={8}
                     className="px-5 py-8 text-center text-xs font-bold text-[#5a6a82]"
                   >
                     {mappings.length === 0
