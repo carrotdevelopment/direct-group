@@ -10,6 +10,7 @@ import { usesPostgres } from "@/lib/data-source";
 import { auth } from "@/auth";
 import { clientCodeLogKey, CLIENT_CODE_LOG_FIELDS, diffMasterRows } from "@/lib/master-change-diff";
 import { recordMasterChanges } from "@/lib/master-change-log";
+import { foreignCodeChanges } from "@/lib/client-code-scope";
 import { isCodeType, usesCodeType, type CodeType } from "@/lib/code-type";
 import { saveCodeTypes } from "@/lib/code-type-db";
 import {
@@ -39,8 +40,19 @@ export async function PUT(request: Request) {
   };
   const scope = await currentClientScope();
   // Guardar reemplaza toda la tabla. Todos ven los códigos de todos los clientes, así que la pantalla manda
-  // la tabla entera: de los clientes que el usuario no tiene asignados se conserva lo guardado y se ignora
-  // lo que venga (solo puede cambiar los de sus clientes).
+  // la tabla entera: de los clientes que el usuario no tiene asignados se conserva lo guardado. Si de esos
+  // viene algo nuevo o cambiado, se rechaza diciendo qué (no se ignora en silencio).
+  if (scope !== null) {
+    const stored = usesPostgres() ? await readClientCodesFromPostgres() : readClientCodesFromExcel();
+    const foreign = foreignCodeChanges(body.mappings ?? [], stored, scope);
+    if (foreign.length) {
+      const list = foreign.slice(0, 5).map((row) => `${row.client || "(sin cliente)"} · ${row.clientCode || "(sin código)"}`).join(", ");
+      return NextResponse.json({
+        ok: false,
+        message: `No tenés asignado el cliente de ${foreign.length === 1 ? "este código" : `estos ${foreign.length} códigos`}: ${list}${foreign.length > 5 ? "…" : ""}. Revisá el cliente elegido o pedile a un administrador que lo cargue.`,
+      }, { status: 403 });
+    }
+  }
   const incoming = (body.mappings ?? []).filter((mapping) => inClientScope(scope, mapping.client));
   const keepOthers = async (read: () => ExcelClientCodeMapping[] | Promise<ExcelClientCodeMapping[]>) =>
     scope === null ? incoming : [...(await read()).filter((mapping) => !inClientScope(scope, mapping.client)), ...incoming];
