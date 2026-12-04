@@ -8,6 +8,7 @@ import { useOutsideClick } from "@/lib/use-outside-click";
 import { CODE_TYPES, CODE_TYPE_LABEL, usesCodeType, type CodeType } from "@/lib/code-type";
 import {
   amexCodeGroup, CONFIGURABLE_STOCK_COLUMNS, defaultStockColumns, groupBySupplier, isAmexClient, matchesColumnFilter, matchesFilters,
+  stockColumnAvailable, withBankColumns,
   nextSort, sortLines, stockCalc, sumColumn, stockExportFileName, stockExportSheet, STICKY_STOCK_COLUMNS, STOCK_COLUMNS,
   type BalanceFilter, type StockColumn, type StockLine, type StockRow, type StockSort, type TypeFilter,
 } from "@/lib/stock-table";
@@ -124,7 +125,11 @@ const COLUMN_META: Record<ConfigurableColumn, { group: GroupKey; width: number; 
   reportedStock: { group: "informado", width: 80, sum: true },
   webAvailable: { group: "informado", width: 72, sum: true },
   adjustment: { group: "informado", width: 72, sum: true },
-  totalTransactions: { group: "canjes", width: 72, sum: true },
+  canjesBna: { group: "canjes", width: 64, sum: true, title: "Canjes por Banco Nación (Tienda BNA 1, 2 y 3)" },
+  canjesProvincia: { group: "canjes", width: 72, sum: true, title: "Canjes por Banco Provincia (Provincia compras)" },
+  canjesIcbc: { group: "canjes", width: 64, sum: true, title: "Canjes por ICBC (ICBC Store)" },
+  canjesCredicoop: { group: "canjes", width: 80, sum: true, title: "Canjes por Tienda Credicoop" },
+  totalTransactions: { group: "canjes", width: 72, sum: true, title: "Todos los canjes del código" },
   firstIncomeDate: { group: "canjes", width: 80 },
   validity: { group: "canjes", width: 64 },
   transactionsPerDay: { group: "canjes", width: 64 },
@@ -206,14 +211,14 @@ export function StockWorkspace() {
   const clientRef = useRef(client);
   useEffect(() => { clientRef.current = client; });
   const availableColumns = useMemo(
-    () => (CONFIGURABLE_STOCK_COLUMNS as ConfigurableColumn[]).filter((key) => withType || key !== "type"),
-    [withType],
+    () => (CONFIGURABLE_STOCK_COLUMNS as ConfigurableColumn[]).filter((key) => stockColumnAvailable(key, client, withType)),
+    [client, withType],
   );
 
   useEffect(() => {
     if (!client) return;
     const allowed = new Set<string>(availableColumns);
-    const clean = (list: string[]) => list.filter((key): key is ConfigurableColumn => allowed.has(key));
+    const clean = (list: string[]) => withBankColumns(list, client).filter((key): key is ConfigurableColumn => allowed.has(key));
     let initial = defaultStockColumns(client, withType) as ConfigurableColumn[];
     try {
       const saved = localStorage.getItem(COLUMNS_KEY(client));
@@ -539,7 +544,7 @@ export function StockWorkspace() {
   async function exportStock() {
     const XLSX = await import("xlsx");
     const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(stockExportSheet(visibleRows, withType)), "Stock");
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(stockExportSheet(visibleRows, withType, client)), "Stock");
     const buffer = XLSX.write(workbook, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
     const url = URL.createObjectURL(new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
     const anchor = document.createElement("a");
@@ -686,6 +691,11 @@ export function StockWorkspace() {
         return <td key={key} className={`${td} ${tint}`}>{money(row[key])}</td>;
       case "stockValue":
         return <td key={key} className={`${td} bg-[#dff0e6] font-bold`}>{money(row.stockValue)}</td>;
+      case "canjesBna":
+      case "canjesProvincia":
+      case "canjesIcbc":
+      case "canjesCredicoop":
+        return <td key={key} className={`${td} ${tint}`}>{fmt(row[key] ?? 0)}</td>;
       default:
         return <td key={key} className={`${td} ${tint}`}>{fmt(row[key])}</td>;
     }

@@ -27,6 +27,8 @@ import { readCodeTypes } from "@/lib/code-type-db";
 import { latestUrbanoStockByCode } from "@/lib/urbano-stock-db";
 import { resolveInformado } from "@/lib/stock-informado";
 import { readInformado } from "@/lib/stock-informado-db";
+import { usesBankColumns } from "@/lib/producteca-banks";
+import { readProductecaCanjesByBank } from "@/lib/producteca-banks-db";
 
 export const runtime = "nodejs";
 
@@ -401,9 +403,16 @@ export async function GET(request: Request) {
   });
 
   const types = usesPostgres() && usesCodeType(clientName) ? await readCodeTypes("Credicoop") : null;
+  // Producteca: los canjes abiertos por banco, antes de la transacción total.
+  const banks = usesPostgres() && usesBankColumns(clientName) ? await readProductecaCanjesByBank() : null;
+  const noBank = { canjesBna: 0, canjesProvincia: 0, canjesIcbc: 0, canjesCredicoop: 0 };
   const vigentes = rows.filter((r) => r.vigente).length;
   return NextResponse.json({
-    rows: types ? rows.map((row) => ({ ...row, type: types.get(normalizeCode(row.clientCode)) ?? null })) : rows,
+    rows: rows.map((row) => ({
+      ...row,
+      ...(types ? { type: types.get(normalizeCode(row.clientCode)) ?? null } : {}),
+      ...(banks ? (banks.get(normalizeCode(row.clientCode)) ?? noBank) : {}),
+    })),
     message: `${vigentes} productos vigentes ${clientName}${
       latestUrbanoDate ? ` · stock Urbano al ${latestUrbanoDate.split("-").reverse().join("/")}` : ""
     }.`,

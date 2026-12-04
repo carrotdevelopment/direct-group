@@ -1,5 +1,6 @@
 // Columnas, orden, filtros y Excel de la pantalla de Stock, para que se exporte lo mismo que se ve.
 import { CODE_TYPE_LABEL, type CodeType } from "@/lib/code-type";
+import { PRODUCTECA_BANK_KEYS, usesBankColumns } from "@/lib/producteca-banks";
 
 export type StockRow = {
   id: string;
@@ -21,6 +22,11 @@ export type StockRow = {
   // (null si no hay cargas de Urbano para el cliente).
   urbanoStock: number | null;
   urbanoDifference: number | null;
+  // Producteca: canjes por banco (el resto de los clientes no los trae).
+  canjesBna?: number;
+  canjesProvincia?: number;
+  canjesIcbc?: number;
+  canjesCredicoop?: number;
   totalTransactions: number;
   firstIncomeDate: string;
   // Lo que se le informó a la web del cliente (null = sin informar) y quién lo cambió por última vez.
@@ -77,6 +83,10 @@ export const STOCK_COLUMNS = [
   { key: "reportedStock", label: "Stk. inf." },
   { key: "webAvailable", label: "Disp. WEB" },
   { key: "adjustment", label: "Ajuste" },
+  { key: "canjesBna", label: "BNA" },
+  { key: "canjesProvincia", label: "Provincia" },
+  { key: "canjesIcbc", label: "ICBC" },
+  { key: "canjesCredicoop", label: "T. Credicoop" },
   { key: "totalTransactions", label: "Trans. tot." },
   { key: "firstIncomeDate", label: "Fecha 1° ing." },
   { key: "validity", label: "Vigencia" },
@@ -163,9 +173,27 @@ export const CONFIGURABLE_STOCK_COLUMNS = STOCK_COLUMNS.map((column) => column.k
   (key) => !(STICKY_STOCK_COLUMNS as readonly string[]).includes(key),
 );
 
+const BANK_COLUMNS = new Set<StockColumn>(PRODUCTECA_BANK_KEYS);
+export const isBankColumn = (key: string) => BANK_COLUMNS.has(key as StockColumn);
+
+// Columnas que existen para el cliente: el tipo solo en Credicoop y los canjes por banco solo en Producteca.
+export function stockColumnAvailable(key: StockColumn, client: string, withType: boolean) {
+  if (key === "type") return withType;
+  if (BANK_COLUMNS.has(key)) return usesBankColumns(client);
+  return true;
+}
+
+// Columnas guardadas antes de que existieran los canjes por banco: se agregan antes de la transacción total.
+export function withBankColumns(columns: string[], client: string): string[] {
+  if (!usesBankColumns(client) || columns.some(isBankColumn)) return columns;
+  const at = columns.indexOf("totalTransactions");
+  if (at < 0) return columns;
+  return [...columns.slice(0, at), ...PRODUCTECA_BANK_KEYS, ...columns.slice(at)];
+}
+
 // Santander no trabaja con Urbano ni con stock informado: esas columnas arrancan ocultas.
 export function defaultStockColumns(client: string, withType: boolean): StockColumn[] {
-  const hidden = new Set<StockColumn>(withType ? [] : ["type"]);
+  const hidden = new Set<StockColumn>(CONFIGURABLE_STOCK_COLUMNS.filter((key) => !stockColumnAvailable(key, client, withType)));
   if (client.trim().toLowerCase() === "santander") {
     for (const key of ["urbanoStock", "urbanoDifference", "reportedStock", "webAvailable", "adjustment"] as const) hidden.add(key);
   }
@@ -204,8 +232,8 @@ export function matchesFilters(line: StockLine, balance: BalanceFilter, type: Ty
 }
 
 // Excel con las filas que se ven, en el mismo orden. Vigente va como columna porque en pantalla es una sección.
-export function stockExportSheet(lines: StockLine[], withType: boolean): (string | number)[][] {
-  const columns = STOCK_COLUMNS.filter((column) => withType || column.key !== "type");
+export function stockExportSheet(lines: StockLine[], withType: boolean, client = ""): (string | number)[][] {
+  const columns = STOCK_COLUMNS.filter((column) => stockColumnAvailable(column.key, client, withType));
   return [
     [...columns.map((column) => column.label), "Vigente"],
     ...lines.map((line) => [
