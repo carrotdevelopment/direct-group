@@ -1,0 +1,131 @@
+// Cotizar (Estructura de costos): una cotización armada desde cero con productos de cualquier cliente, sin código
+// cliente. El costo sale de Precios (el último costo DG informado de cada producto) y las tasas, del cliente y canal
+// que se elija. Cada renglón se cotiza por margen (la plataforma calcula el PVC) o por precio (se escribe el PVC con
+// IVA y se calcula el margen).
+import { calculate, proposedPvcNoVat, round2, rowPriceRates, type CostRate } from "@/lib/cost-structure-calculation";
+
+export type QuoteCatalogProduct = {
+  code: string;
+  name: string;
+  brand: string;
+  supplier: string;
+  category: string;
+  imageUrl: string;
+  costDg: number;
+  costDgDate: string | null;
+  vatRate: number;
+  publicPrice: number;
+  freightNoVat: number;
+};
+
+export type QuoteItem = {
+  uniqueCode: string;
+  product: string;
+  brand: string;
+  supplier: string;
+  category: string;
+  quantity: number;
+  costDg: number;
+  freightNoVat: number;
+  vatRate: number;
+  mode: "margin" | "price";
+  marginPct: number;
+  // Solo en modo precio: el PVC con IVA que se escribió.
+  pvcWithVat: number;
+};
+
+export type QuoteLine = QuoteItem & {
+  pvcNoVat: number;
+  pvcWithVatResult: number;
+  totalCost: number;
+  profit: number;
+  profitPct: number;
+  totalWithVat: number;
+  // Margen imposible con estas tasas (el PVC no se puede calcular).
+  invalid: boolean;
+};
+
+export function newQuoteItem(product: QuoteCatalogProduct, marginPct: number): QuoteItem {
+  return {
+    uniqueCode: product.code,
+    product: product.name,
+    brand: product.brand,
+    supplier: product.supplier,
+    category: product.category,
+    quantity: 1,
+    costDg: product.costDg,
+    freightNoVat: product.freightNoVat,
+    vatRate: product.vatRate,
+    mode: "margin",
+    marginPct,
+    pvcWithVat: 0,
+  };
+}
+
+const finite = (value: number, fallback = 0) => (Number.isFinite(value) ? value : fallback);
+
+export function quoteLine(item: QuoteItem, rates: CostRate[]): QuoteLine {
+  const costoItems = rates.filter((rate) => rate.appliesTo === "COSTO");
+  const precioItems = rates.filter((rate) => rate.appliesTo !== "COSTO");
+  const vatRate = finite(item.vatRate, 21);
+  const costDg = finite(item.costDg);
+  const freight = finite(item.freightNoVat);
+  let pvcNoVat: number;
+  let invalid = false;
+  if (item.mode === "price") {
+    pvcNoVat = round2(finite(item.pvcWithVat) / (1 + vatRate / 100));
+  } else {
+    const proposed = proposedPvcNoVat(costDg, freight, finite(item.marginPct), costoItems, rowPriceRates({ vatRate }, precioItems));
+    invalid = proposed === null;
+    pvcNoVat = proposed ?? 0;
+  }
+  const calc = calculate({ publicPrice: 0, vatRate, costDgNoVat: costDg, freightNoVat: freight, pvcNoVat }, costoItems, precioItems);
+  const pvcWithVatResult = round2(pvcNoVat * (1 + vatRate / 100));
+  const quantity = Math.max(0, finite(item.quantity, 1));
+  return {
+    ...item,
+    pvcNoVat,
+    pvcWithVatResult,
+    totalCost: calc.totalCost,
+    profit: calc.profit,
+    profitPct: pvcNoVat > 0 ? calc.profitPct : 0,
+    totalWithVat: round2(pvcWithVatResult * quantity),
+    invalid,
+  };
+}
+
+export function quoteTotals(lines: QuoteLine[]) {
+  const quantity = (line: QuoteLine) => Math.max(0, finite(line.quantity, 1));
+  const totalNoVat = round2(lines.reduce((sum, line) => sum + line.pvcNoVat * quantity(line), 0));
+  const totalWithVat = round2(lines.reduce((sum, line) => sum + line.totalWithVat, 0));
+  const profit = round2(lines.reduce((sum, line) => sum + line.profit * quantity(line), 0));
+  return { totalNoVat, totalWithVat, profit, profitPct: totalNoVat > 0 ? round2((profit / totalNoVat) * 100) : 0 };
+}
+
+// Renglones guardados o recibidos: se limpian y se descartan los que no tienen producto.
+export function cleanQuoteItems(value: unknown): QuoteItem[] {
+  if (!Array.isArray(value)) return [];
+  const text = (input: unknown, max = 300) => String(input ?? "").trim().slice(0, max);
+  const num = (input: unknown, fallback = 0) => {
+    const parsed = Number(input);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  };
+  return value
+    .filter((raw): raw is Record<string, unknown> => !!raw && typeof raw === "object")
+    .map((raw) => ({
+      uniqueCode: text(raw.uniqueCode, 255),
+      product: text(raw.product),
+      brand: text(raw.brand),
+      supplier: text(raw.supplier),
+      category: text(raw.category),
+      quantity: Math.max(0, num(raw.quantity, 1)),
+      costDg: num(raw.costDg),
+      freightNoVat: num(raw.freightNoVat),
+      vatRate: num(raw.vatRate, 21),
+      mode: raw.mode === "price" ? ("price" as const) : ("margin" as const),
+      marginPct: num(raw.marginPct),
+      pvcWithVat: num(raw.pvcWithVat),
+    }))
+    .filter((item) => item.uniqueCode || item.product)
+    .slice(0, 300);
+}

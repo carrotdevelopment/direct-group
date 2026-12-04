@@ -16,6 +16,7 @@ import {
   ChevronUp,
   Download,
   FileSpreadsheet,
+  FileText,
   Image as ImageIcon,
   Layers3,
   PackageCheck,
@@ -34,6 +35,7 @@ import { SummaryStrip } from "@/components/domain/summary-strip";
 import { normalizeForDuplicateCheck } from "@/lib/normalize";
 import { PRODUCT_BULK_HEADERS, productBulkRowsFromSheet } from "@/lib/product-bulk-file";
 import { describeSimilarCode, findSimilarProductCodes } from "@/lib/product-code-similarity";
+import { ProductDescriptionsModal, ProductImagesModal } from "@/components/domain/product-media-modals";
 
 type Product = {
   id: string;
@@ -411,6 +413,7 @@ export function ProductWorkspace() {
   const [error, setError] = useState("");
   const [imageUploading, setImageUploading] = useState(false);
   const [imageError, setImageError] = useState("");
+  const [mediaModal, setMediaModal] = useState<"images" | "descriptions" | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [sort, setSort] = useState<SortState>({
     key: "updatedAt",
@@ -694,6 +697,15 @@ export function ProductWorkspace() {
     } finally {
       setImageUploading(false);
     }
+  }
+
+  // Lo que cambiaron los módulos de imágenes y descripciones (ya guardado), reflejado en la tabla.
+  function applyFieldUpdates(field: "imageUrl" | "description", updates: { code: string; value: string }[]) {
+    const byCode = new Map(updates.map((update) => [update.code.trim().toLowerCase(), update.value]));
+    setProducts((current) => current.map((product) => {
+      const value = byCode.get(product.code.trim().toLowerCase());
+      return value === undefined ? product : { ...product, [field]: value || undefined };
+    }));
   }
 
   function openEdit(product: Product) {
@@ -1018,6 +1030,12 @@ export function ProductWorkspace() {
               }
             >
               <Power size={14} /> Desactivar seleccionados ({selected.size})
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => setMediaModal("images")}>
+              <ImageIcon size={14} /> Imágenes
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => setMediaModal("descriptions")}>
+              <FileText size={14} /> Descripciones
             </Button>
             <Button variant="secondary" size="sm" onClick={openBulk}>
               <FileSpreadsheet size={14} /> Carga masiva
@@ -1592,6 +1610,14 @@ export function ProductWorkspace() {
                   {imageError && (
                     <span className="text-[11px] font-bold text-[#a43d39]">{imageError}</span>
                   )}
+                  {editingId && form.imageUrl && form.imageUrl === products.find((product) => product.id === editingId)?.imageUrl && (
+                    <a
+                      href={`/api/local-db/products/images/download?code=${encodeURIComponent(form.code)}`}
+                      className="inline-flex w-fit items-center gap-1 text-[11px] font-bold text-[#0b5bbb] hover:underline"
+                    >
+                      <Download size={12} /> Descargar imagen
+                    </a>
+                  )}
                   {form.imageUrl && !imageUploading && (
                     <button
                       type="button"
@@ -1642,6 +1668,17 @@ export function ProductWorkspace() {
             </div>
           </form>
         </div>
+      )}
+      {mediaModal === "images" && (
+        <ProductImagesModal
+          products={products}
+          selectedCodes={products.filter((product) => selected.has(product.id)).map((product) => product.code)}
+          onClose={() => setMediaModal(null)}
+          onUpdated={applyFieldUpdates}
+        />
+      )}
+      {mediaModal === "descriptions" && (
+        <ProductDescriptionsModal products={products} onClose={() => setMediaModal(null)} onUpdated={applyFieldUpdates} />
       )}
     </>
   );

@@ -1,10 +1,9 @@
 import { checkApiAccess, clientForbidden, currentClientScope } from "@/server/lib/access";
 import { inClientScope } from "@/lib/client-scope";
 import { NextResponse } from "next/server";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import sharp from "sharp";
 import { readProductsFromPostgres } from "@/lib/postgres-replica-db";
+import { readImageSource } from "@/lib/product-image-files";
 import {
   buildProductProposalWorkbook,
   proposalFileName,
@@ -22,30 +21,6 @@ const IMAGE_MAX_PX = 600;
 
 function normalizeCode(value: string) {
   return value.trim().toLowerCase();
-}
-
-async function readImageSource(url: string): Promise<Buffer | null> {
-  const local = url.match(/^\/api\/uploads\/products\/([a-f0-9-]+\.[a-z0-9]+)$/i);
-  if (local) {
-    const filePath = path.join(
-      /* turbopackIgnore: true */ process.cwd(),
-      "storage",
-      "uploads",
-      "products",
-      local[1],
-    );
-    return readFile(filePath).catch(() => null);
-  }
-  if (/^https?:\/\//i.test(url)) {
-    try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
-      if (!response.ok) return null;
-      return Buffer.from(await response.arrayBuffer());
-    } catch {
-      return null;
-    }
-  }
-  return null;
 }
 
 // Excel solo acepta PNG/JPEG: se reduce y convierte para que el archivo no pese de más.
@@ -75,13 +50,15 @@ export async function POST(request: Request) {
     title?: string;
     validity?: string;
     items?: ProposalItem[];
+    // Cotizar: el destinatario puede ser cualquiera (no un cliente de la lista) y los productos, de cualquier cliente.
+    quote?: boolean;
   } | null;
   const client = body?.client?.trim() ?? "";
   const items = Array.isArray(body?.items) ? body.items : [];
   if (!client) {
     return NextResponse.json({ ok: false, message: "Falta el cliente." }, { status: 400 });
   }
-  if (!inClientScope(await currentClientScope(), client)) return clientForbidden();
+  if (!body?.quote && !inClientScope(await currentClientScope(), client)) return clientForbidden();
   if (items.length === 0) {
     return NextResponse.json({ ok: false, message: "Seleccioná al menos un producto." }, { status: 400 });
   }

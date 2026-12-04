@@ -2,6 +2,7 @@
 
 import { costRowChanged, displayedPvcPeriod } from "@/lib/cost-structure-rows";
 import { calculate, channelRates, costChannelOrDefault, costChannels, isAmexClient, plusPercentage, keepMarginPvc, selectRateConfig, rowPriceRates, type RateBase } from "@/lib/cost-structure-calculation";
+import Link from "next/link";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import {
   AlertTriangle,
@@ -1052,7 +1053,7 @@ export function CostStructureWorkspace() {
 
       {/* ── Filter card ──────────────────────────────────────────────────── */}
       <section className="card mb-3 p-4">
-        <div className="grid gap-3 md:grid-cols-[minmax(260px,1fr)_180px]">
+        <div className="grid gap-3 md:grid-cols-[minmax(260px,1fr)_270px]">
           <label className="text-[11px] font-extrabold text-[#334b6b]">
             Cliente
             <select
@@ -1100,7 +1101,7 @@ export function CostStructureWorkspace() {
               </select>
             </label>
           )}
-          <div className="flex items-end">
+          <div className="flex items-end gap-2">
             <Button
               variant="secondary"
               onClick={() => loadStructure()}
@@ -1109,6 +1110,13 @@ export function CostStructureWorkspace() {
             >
               {loading ? "Cargando..." : "Cargar estructura"}
             </Button>
+            <Link
+              href="/estructura-costos/cotizar"
+              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl bg-[#1d5fa8] px-3 text-xs font-bold text-white hover:bg-[#174d89]"
+              title="Armar una cotización desde cero, con productos de cualquier cliente"
+            >
+              <Calculator size={13} /> Cotizar
+            </Link>
           </div>
         </div>
 
