@@ -1,4 +1,4 @@
-import { isBigCostChange } from "@/lib/price-change";
+import { isBigCostChange, listWideCostChange } from "@/lib/price-change";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -670,9 +670,13 @@ export async function previewPriceImport(
     });
   const jumps = rows.filter((row) => isBigCostChange(row.costDg, (row.existing ?? row.previous)?.costDg));
   const shown = jumps.slice(0, 15).map((row) => row.uniqueCode).join(", ");
+  const wide = listWideCostChange(rows.map((row) => ({ costDg: row.costDg, informedAt: row.informedAt, base: row.existing ?? row.previous })));
+  const general = wide
+    ? [`Los costos dan en general ${wide.change > 0 ? "+" : ""}${wide.change}% contra lo cargado en los últimos 6 meses (${wide.count} productos). Revisá si la lista tiene un descuento o bonificación que no se aplicó, o si el costo está en otra unidad.`]
+    : [];
   const warnings = keptPublicPrice
-    ? [...parsed.warnings, `La lista no trae precio público para ${keptPublicPrice} productos: se calculó con el mismo mark up del último precio cargado. Revisalo antes de confirmar.`]
-    : parsed.warnings;
+    ? [...general, ...parsed.warnings, `La lista no trae precio público para ${keptPublicPrice} productos: se calculó con el mismo mark up del último precio cargado. Revisalo antes de confirmar.`]
+    : [...general, ...parsed.warnings];
   return {
     message: parsed.message,
     warnings: jumps.length

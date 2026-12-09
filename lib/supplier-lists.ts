@@ -153,7 +153,8 @@ export async function readPendingLists(limit = READ_LIMIT) {
         where: { id: list.id },
         data: isList
           ? { kind, reading }
-          : { kind, reading, status: "descartada", resolvedBy: "Lector automático", resolvedAt: new Date(), content: null },
+          // Se guarda el archivo: si la clasificación estuvo mal, se puede recuperar.
+          : { kind, reading, status: "descartada", resolvedBy: "Lector automático", resolvedAt: new Date() },
       });
       read += 1;
       if (!isList) discarded += 1;

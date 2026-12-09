@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as XLSX from "xlsx";
 import type Anthropic from "@anthropic-ai/sdk";
-import { proposeDescriptionMatches, readSheetRows, sheetPreview, toSupplierList, type PriceListExtraction } from "@/lib/price-list-ai";
+import { applyDiscount, proposeDescriptionMatches, readSheetRows, sheetPreview, toSupplierList, type PriceListExtraction } from "@/lib/price-list-ai";
 
 const layout = {
   sheet: "Lista",
@@ -15,6 +15,7 @@ const layout = {
   fixedVatRate: null,
   publicPriceColumn: "E",
   publicPriceIncludesVat: true,
+  discount: 0,
 };
 
 function sheet() {
@@ -40,6 +41,15 @@ describe("lector de listas con IA", () => {
   it("si el costo viene con IVA le saca la alícuota", () => {
     const [row] = readSheetRows(sheet(), { ...layout, costIncludesVat: true });
     expect(row.costNoVat).toBe(17949.51);
+  });
+
+  it("aplica el descuento general que dice la hoja al costo, no al PVP", () => {
+    const [row] = readSheetRows(sheet(), { ...layout, discount: 25 });
+    expect(row.costNoVat).toBe(16289.18);
+    expect(row.publicPrice).toBe(49999);
+    expect(applyDiscount(41097, 25)).toBe(30822.75);
+    expect(applyDiscount(41097, 0)).toBe(41097);
+    expect(applyDiscount(null, 25)).toBeNull();
   });
 
   it("el principio de la hoja va con número de fila y letra de columna", () => {
@@ -100,7 +110,7 @@ describe("lector de listas con IA", () => {
     let prompt = "";
     // Claude responde: fila 1 → OG-ELEM (bien), fila 0 → ya cruzó por código, fila 3 → producto que no existe,
     // fila 2 → PE-AF100 (ya tomado por código).
-    const reply = { matches: [{ row: 1, product: "OG-ELEM", quantityNote: "" }, { row: 0, product: "OG-SMITH", quantityNote: "" }, { row: 3, product: "NO-EXISTE", quantityNote: "" }, { row: 2, product: "PE-AF100", quantityNote: "pack de 2" }] };
+    const reply = { matches: [{ row: 1, product: "OG-ELEM", quantityNote: "", unitsPerProduct: 1 }, { row: 0, product: "OG-SMITH", quantityNote: "", unitsPerProduct: 1 }, { row: 3, product: "NO-EXISTE", quantityNote: "", unitsPerProduct: 1 }, { row: 2, product: "PE-AF100", quantityNote: "pack de 2", unitsPerProduct: 0.5 }] };
     const client = {
       beta: {
         messages: {
@@ -118,5 +128,22 @@ describe("lector de listas con IA", () => {
     expect(prompt).not.toContain("PE-AF100 | ");
     expect(prompt).toContain("1: Mochila Elemental negra");
     expect(prompt).toContain("2: X-99 | Mochila Smith");
+  });
+
+  it("cruzado por descripción con otra cantidad: el precio se lleva a la cantidad del producto", async () => {
+    const list = {
+      period: null,
+      sheets: ["lista"],
+      warnings: [] as string[],
+      rows: [{ sourceCode: "", description: "Lagarde Malbec", costDg: 14876, vatRate: 21, publicPrice: 18000 }],
+    };
+    const products = [{ code: "8066030001", supplierCode: "8066030001", name: "Set x6 botellas Malbec Lagarde" }];
+    const reply = { matches: [{ row: 0, product: "8066030001", quantityNote: "la lista es por botella y el producto es un set de 6", unitsPerProduct: 6 }] };
+    const client = {
+      beta: { messages: { stream: () => ({ finalMessage: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(reply) }], usage: { input_tokens: 10, output_tokens: 5 } }) }) } },
+    } as unknown as Anthropic;
+    await proposeDescriptionMatches(list, products, client);
+    expect(list.rows[0]).toMatchObject({ proposedCode: "8066030001", costDg: 89256, publicPrice: 108000 });
+    expect(list.warnings[0]).toContain("precio × 6");
   });
 });
