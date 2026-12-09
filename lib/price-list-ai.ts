@@ -43,7 +43,7 @@ const header = {
 const pdfRow = z.object({
   code: z.string().describe("Código o modelo del producto tal como figura (SKU, código, modelo). Vacío si no tiene."),
   description: z.string(),
-  cost: z.number().nullable().describe("Precio de compra para Direct Group (lista mayorista / costo / precio neto), como número."),
+  cost: z.number().nullable().describe("Precio de compra para Direct Group (lista mayorista / costo / precio neto), como número. Si el producto es un set o pack y la lista trae ambos, el del set o pack."),
   costIncludesVat: z.boolean().describe("true si ese precio de compra ya incluye IVA."),
   vatRate: z.number().nullable().describe("Alícuota de IVA en % (21, 10.5). null si no figura."),
   publicPrice: z.number().nullable().describe("Precio de venta al público sugerido (PVP) con IVA. null si no figura."),
@@ -59,7 +59,7 @@ const sheetLayout = z.object({
   headerRow: z.number().int().describe("Número de fila de los títulos de columna."),
   codeColumn: column,
   descriptionColumn: column,
-  costColumn: column.describe("Precio de compra para Direct Group (mayorista / costo / neto)."),
+  costColumn: column.describe("Precio de compra para Direct Group (mayorista / costo / neto). Si hay una columna por unidad y otra por set, pack o caja, la del set, pack o caja."),
   costIncludesVat: z.boolean(),
   vatColumn: column,
   fixedVatRate: z.number().nullable().describe("Alícuota única de IVA en % si la lista la aclara para todos y no hay columna."),
@@ -100,7 +100,8 @@ Reglas:
 - No inventes ni calcules precios: copiá los números que figuran. Si una columna no está, va null.
 - Los importes vienen con formato argentino (1.234,56): devolvelos como número (1234.56).
 - El precio de compra es el que paga Direct Group (lista mayorista, costo, precio neto, precio distribuidor). El precio público o PVP es el sugerido de venta al consumidor. Si hay una sola columna de precio y el documento no dice cuál es, tomala como precio de compra y aclaralo en notes.
-- Si hay bonificaciones o descuentos generales sobre la lista, no los apliques: ponelos en notes.`;
+- Si hay bonificaciones o descuentos generales sobre la lista, no los apliques: ponelos en notes.
+- El precio tiene que ser el de la unidad en que se vende el producto, la que nombra la descripción: si la descripción dice "Set x 6", "Pack x 12" o "Caja x 24", es el precio de ese set, pack o caja. Si la lista trae el precio por unidad y también por set o pack, usá el del set o pack. Si solo trae el precio por unidad de un producto que es un set, copiá ese precio y avisalo en la nota de la fila (o en notes).`;
 
 const round = (value: number, decimals = 2) => Math.round((value + Number.EPSILON) * 10 ** decimals) / 10 ** decimals;
 

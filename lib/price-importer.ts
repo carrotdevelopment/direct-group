@@ -1,3 +1,4 @@
+import { isBigCostChange } from "@/lib/price-change";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -640,17 +641,22 @@ export async function previewPriceImport(
   }
   const names = new Map(allProducts.map((product) => [product.code, product.name]));
 
-  return {
-    message: parsed.message,
-    warnings: parsed.warnings,
-    unmatched: parsed.unmatched ?? [],
-    prices: parsed.prices.map((price) => {
+  let keptPublicPrice = 0;
+  const rows: PricePreviewRow[] = parsed.prices.map((listed) => {
+      let price = listed;
       const history = storedByCode.get(price.uniqueCode.trim().toLowerCase()) ?? [];
       const existing = history.find((item) => item.informedAt === price.informedAt);
       const previous = history
         .filter((item) => item.informedAt && item.informedAt < price.informedAt)
         .reduce<ExcelPrice | null>((last, item) => (!last || item.informedAt > last.informedAt ? item : last), null);
       const source = parsed.sources?.get(price.id);
+      // La lista no trae PVP: se mantiene el mark up del último precio en vez de cargar el PVP en 0.
+      const base = existing ?? previous;
+      if (price.publicPrice <= 0 && price.costDg > 0 && base && base.costDg > 0 && base.publicPrice > 0) {
+        const keptMarkup = calculateMarkup(base.costDg, base.vatRate, base.publicPrice);
+        price = { ...price, markup: keptMarkup, publicPrice: roundMoney(price.costDg * (1 + keptMarkup / 100) * (1 + price.vatRate / 100)) };
+        keptPublicPrice += 1;
+      }
       return {
         ...price,
         productName: names.get(price.uniqueCode) ?? "",
@@ -661,6 +667,21 @@ export async function previewPriceImport(
         existing: existing ? priceValues(existing) : null,
         previous: previous ? priceValues(previous) : null,
       };
-    }),
+    });
+  const jumps = rows.filter((row) => isBigCostChange(row.costDg, (row.existing ?? row.previous)?.costDg));
+  const shown = jumps.slice(0, 15).map((row) => row.uniqueCode).join(", ");
+  const warnings = keptPublicPrice
+    ? [...parsed.warnings, `La lista no trae precio público para ${keptPublicPrice} productos: se calculó con el mismo mark up del último precio cargado. Revisalo antes de confirmar.`]
+    : parsed.warnings;
+  return {
+    message: parsed.message,
+    warnings: jumps.length
+      ? [
+          ...warnings,
+          `Costo a menos de la mitad o a más del doble del último cargado (puede ser precio por unidad en vez de por set, o al revés); quedan sin marcar: ${shown}${jumps.length > 15 ? ` y ${jumps.length - 15} más` : ""}.`,
+        ]
+      : warnings,
+    unmatched: parsed.unmatched ?? [],
+    prices: rows,
   };
 }

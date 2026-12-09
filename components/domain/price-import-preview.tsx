@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ChevronDown, LoaderCircle, Save } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { isBigCostChange } from "@/lib/price-change";
 import type { PricePreviewRow } from "@/lib/price-importer";
 import type { SupplierListRow } from "@/lib/supplier-price-list";
 
@@ -19,15 +20,21 @@ export function samePrice(row: Pick<PricePreviewRow, EditableField>, other: Pick
   return Math.abs(row.costDg - other.costDg) < 0.011 && Math.abs(row.publicPrice - other.publicPrice) < 0.011 && Math.abs(row.vatRate - other.vatRate) < 0.0011;
 }
 
-// Qué filas quedan marcadas al procesar: todas menos las que ya están iguales y las que hay que confirmar.
+const bigChange = (row: PricePreviewRow) => isBigCostChange(row.costDg, (row.existing ?? row.previous)?.costDg);
+
+// Qué filas quedan marcadas al procesar: todas menos las que ya están iguales y las que hay que confirmar
+// (cruce dudoso o costo que cambió demasiado).
 export function initialSelection(rows: PricePreviewRow[]) {
-  return new Set(rows.filter((row) => !row.needsReview && !(row.existing && samePrice(row, row.existing))).map((row) => row.id));
+  return new Set(
+    rows.filter((row) => !row.needsReview && !bigChange(row) && !(row.existing && samePrice(row, row.existing))).map((row) => row.id),
+  );
 }
 
 function RowStatus({ row }: { row: PricePreviewRow }) {
   return (
     <div className="flex flex-col items-start gap-1">
       {row.needsReview && <Badge tone="warning">{row.byDescription ? "Por descripción" : "Código parecido"}</Badge>}
+      {bigChange(row) && <Badge tone="danger">Revisar costo</Badge>}
       {row.existing
         ? samePrice(row, row.existing) ? <Badge tone="neutral">Ya cargado igual</Badge> : <Badge tone="warning">Reemplaza</Badge>
         : <Badge tone="success">Nuevo</Badge>}
