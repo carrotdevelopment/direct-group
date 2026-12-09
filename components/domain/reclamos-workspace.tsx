@@ -69,8 +69,9 @@ export function ReclamosWorkspace({ puedeEditar, usuario }: { puedeEditar: boole
   }, [cargar]);
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[minmax(420px,560px)_1fr]">
-      <section className="card animate-enter flex min-h-[600px] flex-col overflow-hidden">
+    // En escritorio, bandeja y ficha ocupan todo el alto de la ventana y cada una tiene su propio scroll.
+    <div className="grid gap-4 xl:h-[calc(100vh-2.5rem)] xl:grid-cols-[minmax(420px,560px)_1fr] xl:grid-rows-[minmax(0,1fr)]">
+      <section className="card animate-enter flex min-h-[600px] flex-col overflow-hidden xl:min-h-0">
         <div className="flex flex-wrap items-center gap-2 border-b border-[#e1e8f1] bg-white p-3">
           <div className="flex rounded-xl bg-[#edf1f6] p-1" role="tablist" aria-label="Destino">
             {(Object.keys(destinosReclamo) as DestinoReclamo[]).map((clave) => (
@@ -128,7 +129,7 @@ export function ReclamosWorkspace({ puedeEditar, usuario }: { puedeEditar: boole
         </div>
       </section>
 
-      <section className="card animate-enter min-h-[600px] overflow-y-auto p-5">
+      <section className="card animate-enter @container min-h-[600px] overflow-y-auto p-5 xl:min-h-0">
         {panel === null && <p className="text-xs font-semibold text-[#5a6a82]">Elegí un reclamo de la bandeja, cargá uno nuevo o buscá el historial de un socio.</p>}
         {panel?.tipo === "ficha" && <Ficha key={panel.id} id={panel.id} puedeEditar={puedeEditar} usuario={usuario} alGuardar={() => void cargar()} />}
         {panel?.tipo === "alta" && (
@@ -205,7 +206,7 @@ function Ficha({ id, puedeEditar, usuario, alGuardar }: { id: number; puedeEdita
 
   return (
     <div className="grid gap-5">
-      <header className="flex flex-wrap items-center gap-2">
+      <header className="flex flex-wrap items-center gap-2 border-b border-[#e1e8f1] pb-4">
         <h2 className="text-lg font-black text-[#062b5b]">{reclamo.numero} · {reclamo.apellidoNombre}</h2>
         <Badge tone={tonoEstado(reclamo.estado)}>{estadosReclamo[reclamo.estado]}</Badge>
         {reclamo.veces > 1 && <Badge tone={reclamo.escalar ? "danger" : "warning"}>Reclamó {reclamo.veces} veces</Badge>}
@@ -217,95 +218,103 @@ function Ficha({ id, puedeEditar, usuario, alGuardar }: { id: number; puedeEdita
         </p>
       )}
 
-      <dl className="grid gap-3 sm:grid-cols-3">
-        <Dato titulo="Tipo" valor={tiposReclamo[reclamo.tipo]} />
-        <Dato titulo="DNI" valor={reclamo.dni} />
-        <Dato titulo="Teléfono" valor={reclamo.telefono} />
-        <Dato titulo="Mail" valor={reclamo.mail} />
-        <Dato titulo="Puntos al reclamar" valor={reclamo.puntosAlReclamar?.toLocaleString("es-AR")} />
-        <Dato titulo="Origen" valor={`${origenesReclamo[reclamo.origen]} · ${reclamo.creadoPor} · ${fecha(reclamo.createdAt, true)}`} />
-        {reclamo.reclamoAnterior && <Dato titulo="Reclamo anterior" valor={reclamo.reclamoAnterior} />}
-      </dl>
-      <div>
-        <h3 className="mb-1 text-[11px] font-bold text-[#5a6a82]">Qué reclama</h3>
-        <p className="whitespace-pre-wrap text-xs text-[#10233f]">{reclamo.descripcion}</p>
-        {reclamo.direccionNueva && <p className="mt-2 text-xs text-[#10233f]"><strong>Dirección nueva:</strong> {reclamo.direccionNueva}</p>}
-      </div>
-
-      <div className="rounded-xl border border-[#e1e8f1] p-3">
-        <h3 className="mb-2 text-xs font-black text-[#062b5b]">Canje {reclamo.idRedencion ?? ""}</h3>
-        {canje ? (
-          <dl className="grid gap-3 sm:grid-cols-3">
-            <Dato titulo="Producto" valor={canje.producto} />
-            <Dato titulo="Fecha del canje" valor={canje.fecha ? fecha(`${canje.fecha}T12:00:00Z`) : ""} />
-            <Dato titulo="Estado en el banco" valor={canje.estado} />
-            <Dato titulo="Dirección original" valor={`${canje.domicilio}, ${canje.localidad} (${canje.codigoPostal}), ${canje.provincia}`} />
-            <Dato titulo="Teléfonos del canje" valor={canje.telefonos.join(" · ")} />
+      {/* Si el panel es ancho, dos columnas: el caso a la izquierda y la gestión con el historial a la derecha. */}
+      <div className="grid gap-5 @4xl:grid-cols-[minmax(0,1fr)_340px] @4xl:items-start">
+        <div className="grid gap-5">
+          <dl className="grid gap-3 rounded-xl bg-[#f6f9fd] p-3 sm:grid-cols-3">
+            <Dato titulo="Tipo" valor={tiposReclamo[reclamo.tipo]} />
+            <Dato titulo="DNI" valor={reclamo.dni} />
+            <Dato titulo="Teléfono" valor={reclamo.telefono} />
+            <Dato titulo="Mail" valor={reclamo.mail} />
+            <Dato titulo="Puntos al reclamar" valor={reclamo.puntosAlReclamar?.toLocaleString("es-AR")} />
+            <Dato titulo="Origen" valor={`${origenesReclamo[reclamo.origen]} · ${reclamo.creadoPor} · ${fecha(reclamo.createdAt, true)}`} />
+            {reclamo.reclamoAnterior && <Dato titulo="Reclamo anterior" valor={reclamo.reclamoAnterior} />}
           </dl>
-        ) : (
-          <p className="text-xs text-[#5a6a82]">{reclamo.idRedencion ? "No se encontró ese canje en los egresos de Credicoop." : "Sin canje vinculado."}</p>
-        )}
-      </div>
+          <div>
+            <h3 className="mb-1 text-[11px] font-bold text-[#5a6a82]">Qué reclama</h3>
+            <p className="whitespace-pre-wrap text-xs text-[#10233f]">{reclamo.descripcion}</p>
+            {reclamo.direccionNueva && <p className="mt-2 text-xs text-[#10233f]"><strong>Dirección nueva:</strong> {reclamo.direccionNueva}</p>}
+          </div>
 
-      {reclamo.reiteraciones.length > 0 && (
-        <div>
-          <h3 className="mb-2 text-xs font-black text-[#062b5b]">Volvió a reclamar</h3>
-          <ol className="grid gap-2">
-            {reclamo.reiteraciones.map((r) => (
-              <li key={r.id} className="rounded-xl bg-[#f6f9fd] px-3 py-2 text-xs">
-                <span className="font-bold">{fecha(r.fecha, true)}</span> · {origenesReclamo[r.origen]} · {r.usuario}
-                {r.puntos !== null && <> · {r.puntos.toLocaleString("es-AR")} puntos</>}
-                <p className="mt-1 text-[#334b6b]">{r.descripcion}</p>
-              </li>
-            ))}
-          </ol>
+          <div className="rounded-xl border border-[#e1e8f1] p-3">
+            <h3 className="mb-2 text-xs font-black text-[#062b5b]">Canje {reclamo.idRedencion ?? ""}</h3>
+            {canje ? (
+              <dl className="grid gap-3 sm:grid-cols-3">
+                <Dato titulo="Producto" valor={canje.producto} />
+                <Dato titulo="Fecha del canje" valor={canje.fecha ? fecha(`${canje.fecha}T12:00:00Z`) : ""} />
+                <Dato titulo="Estado en el banco" valor={canje.estado} />
+                <Dato titulo="Dirección original" valor={`${canje.domicilio}, ${canje.localidad} (${canje.codigoPostal}), ${canje.provincia}`} />
+                <Dato titulo="Teléfonos del canje" valor={canje.telefonos.join(" · ")} />
+              </dl>
+            ) : (
+              <p className="text-xs text-[#5a6a82]">{reclamo.idRedencion ? "No se encontró ese canje en los egresos de Credicoop." : "Sin canje vinculado."}</p>
+            )}
+          </div>
+
+          {reclamo.reiteraciones.length > 0 && (
+            <div>
+              <h3 className="mb-2 text-xs font-black text-[#062b5b]">Volvió a reclamar</h3>
+              <ol className="grid gap-2">
+                {reclamo.reiteraciones.map((r) => (
+                  <li key={r.id} className="rounded-xl bg-[#f6f9fd] px-3 py-2 text-xs">
+                    <span className="font-bold">{fecha(r.fecha, true)}</span> · {origenesReclamo[r.origen]} · {r.usuario}
+                    {r.puntos !== null && <> · {r.puntos.toLocaleString("es-AR")} puntos</>}
+                    <p className="mt-1 text-[#334b6b]">{r.descripcion}</p>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
         </div>
-      )}
 
-      <form onSubmit={guardar} className="grid gap-3 rounded-xl border border-[#e1e8f1] p-3">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className={etiqueta}>Estado
-            <select disabled={!puedeEditar} value={form.estado} onChange={(e) => setForm({ ...form, estado: e.target.value })} className={input}>
-              {Object.entries(estadosReclamo).map(([clave, nombre]) => <option key={clave} value={clave}>{nombre}</option>)}
-            </select>
-          </label>
-          <label className={etiqueta}>Destino
-            <select disabled={!puedeEditar} value={form.destino} onChange={(e) => setForm({ ...form, destino: e.target.value })} className={input}>
-              {Object.entries(destinosReclamo).map(([clave, nombre]) => <option key={clave} value={clave}>{nombre}</option>)}
-            </select>
-          </label>
-          <label className={etiqueta}>Tomado por
-            <span className="flex gap-2">
-              <input disabled={!puedeEditar} value={form.tomadoPor} onChange={(e) => setForm({ ...form, tomadoPor: e.target.value })} className={input} />
-              {puedeEditar && !form.tomadoPor && <Button size="sm" type="button" variant="secondary" onClick={() => setForm({ ...form, tomadoPor: usuario })}>Yo</Button>}
-            </span>
-          </label>
-          <label className={etiqueta}>Rellama
-            <input disabled={!puedeEditar} value={form.rellama} onChange={(e) => setForm({ ...form, rellama: e.target.value })} className={input} />
-          </label>
+        <div className="grid gap-5 @4xl:sticky @4xl:top-0">
+          <form onSubmit={guardar} className="grid gap-3 rounded-xl border border-[#e1e8f1] p-3">
+            <h3 className="text-xs font-black text-[#062b5b]">Gestión</h3>
+            <div className="grid gap-3 @lg:grid-cols-2 @4xl:grid-cols-1">
+              <label className={etiqueta}>Estado
+                <select disabled={!puedeEditar} value={form.estado} onChange={(e) => setForm({ ...form, estado: e.target.value })} className={input}>
+                  {Object.entries(estadosReclamo).map(([clave, nombre]) => <option key={clave} value={clave}>{nombre}</option>)}
+                </select>
+              </label>
+              <label className={etiqueta}>Destino
+                <select disabled={!puedeEditar} value={form.destino} onChange={(e) => setForm({ ...form, destino: e.target.value })} className={input}>
+                  {Object.entries(destinosReclamo).map(([clave, nombre]) => <option key={clave} value={clave}>{nombre}</option>)}
+                </select>
+              </label>
+              <label className={etiqueta}>Tomado por
+                <span className="flex gap-2">
+                  <input disabled={!puedeEditar} value={form.tomadoPor} onChange={(e) => setForm({ ...form, tomadoPor: e.target.value })} className={input} />
+                  {puedeEditar && !form.tomadoPor && <Button size="sm" type="button" variant="secondary" onClick={() => setForm({ ...form, tomadoPor: usuario })}>Yo</Button>}
+                </span>
+              </label>
+              <label className={etiqueta}>Rellama
+                <input disabled={!puedeEditar} value={form.rellama} onChange={(e) => setForm({ ...form, rellama: e.target.value })} className={input} />
+              </label>
+            </div>
+            <label className={etiqueta}>Respuesta para el socio {pideRespuesta && <span className="text-[#ad3f3b]">(obligatoria)</span>}
+              <textarea disabled={!puedeEditar} rows={3} value={form.respuestaParaSocio} onChange={(e) => setForm({ ...form, respuestaParaSocio: e.target.value })} className={area}
+                placeholder="Frases simples, sin datos internos: el agente se la lee al socio si vuelve a llamar." />
+            </label>
+            <label className={etiqueta}>Nota interna
+              <textarea disabled={!puedeEditar} rows={2} value={form.notaInterna} onChange={(e) => setForm({ ...form, notaInterna: e.target.value })} className={area}
+                placeholder="Solo para Direct Group y el call center. No le llega al agente." />
+            </label>
+            <MensajeError texto={error} />
+            {aviso && <p className="text-xs font-bold text-[#0b5bbb]">{aviso}</p>}
+            {puedeEditar && <div><Button size="sm" type="submit" disabled={guardando}>{guardando ? "Guardando…" : "Guardar cambios"}</Button></div>}
+          </form>
+
+          <div>
+            <h3 className="mb-2 text-xs font-black text-[#062b5b]">Historial</h3>
+            <ol className="grid gap-1">
+              {reclamo.eventos.map((e) => (
+                <li key={e.id} className="text-[11px] text-[#334b6b]">
+                  <span className="font-bold">{fecha(e.fecha, true)}</span> · {e.usuario} · {describirEvento(e.accion, e.detalle)}
+                </li>
+              ))}
+            </ol>
+          </div>
         </div>
-        <label className={etiqueta}>Respuesta para el socio {pideRespuesta && <span className="text-[#ad3f3b]">(obligatoria)</span>}
-          <textarea disabled={!puedeEditar} rows={3} value={form.respuestaParaSocio} onChange={(e) => setForm({ ...form, respuestaParaSocio: e.target.value })} className={area}
-            placeholder="Frases simples, sin datos internos: el agente se la lee al socio si vuelve a llamar." />
-        </label>
-        <label className={etiqueta}>Nota interna
-          <textarea disabled={!puedeEditar} rows={2} value={form.notaInterna} onChange={(e) => setForm({ ...form, notaInterna: e.target.value })} className={area}
-            placeholder="Solo para Direct Group y el call center. No le llega al agente." />
-        </label>
-        <MensajeError texto={error} />
-        {aviso && <p className="text-xs font-bold text-[#0b5bbb]">{aviso}</p>}
-        {puedeEditar && <div><Button size="sm" type="submit" disabled={guardando}>{guardando ? "Guardando…" : "Guardar cambios"}</Button></div>}
-      </form>
-
-      <div>
-        <h3 className="mb-2 text-xs font-black text-[#062b5b]">Historial</h3>
-        <ol className="grid gap-1">
-          {reclamo.eventos.map((e) => (
-            <li key={e.id} className="text-[11px] text-[#334b6b]">
-              <span className="font-bold">{fecha(e.fecha, true)}</span> · {e.usuario} · {describirEvento(e.accion, e.detalle)}
-            </li>
-          ))}
-        </ol>
       </div>
     </div>
   );
