@@ -306,7 +306,11 @@ function parseSupplierList(input: ImportInput, format: SupplierPriceFormat, allP
 // Cruza las filas de una lista con los productos del proveedor y arma los precios (y los avisos).
 function matchSupplierList(input: ImportInput, list: SupplierList, allProducts: ExcelProduct[], markup?: number): ParsedImport {
   const products = productsForSupplier(input.supplier, allProducts);
-  const matches = list.rows.map((row) => ({ row, match: matchSupplierCode(row.sourceCode, products) }));
+  const byCode = new Map(products.map((product) => [product.code, product]));
+  const matches = list.rows.map((row) => {
+    const proposed = row.proposedCode ? byCode.get(row.proposedCode) : undefined;
+    return { row, match: matchSupplierCode(row.sourceCode, products) ?? (proposed ? { product: proposed, exact: false } : null) };
+  });
   // Primero los códigos iguales: un parecido nunca ocupa el lugar de un producto que ya está en la lista.
   const taken = new Set<string>();
   const chosen = new Set<SupplierListRow>();
@@ -327,7 +331,7 @@ function matchSupplierList(input: ImportInput, list: SupplierList, allProducts: 
     }
     const price = rowToPrice(input, match.product, prices.length, row);
     prices.push(price);
-    sources.set(price.id, { sourceCode: row.sourceCode, needsReview: !match.exact });
+    sources.set(price.id, { sourceCode: row.sourceCode || row.description, needsReview: !match.exact });
   }
 
   const warnings = [...list.warnings];

@@ -33,6 +33,8 @@ export type SupplierListRow = {
   costDg: number;
   vatRate: number;
   publicPrice: number;
+  // Producto que propuso Claude por descripción cuando el código no cruza: queda para confirmar.
+  proposedCode?: string;
 };
 
 export type SupplierList = {

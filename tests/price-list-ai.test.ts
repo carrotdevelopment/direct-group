@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as XLSX from "xlsx";
-import { readSheetRows, sheetPreview, toSupplierList, type PriceListExtraction } from "@/lib/price-list-ai";
+import type Anthropic from "@anthropic-ai/sdk";
+import { proposeDescriptionMatches, readSheetRows, sheetPreview, toSupplierList, type PriceListExtraction } from "@/lib/price-list-ai";
 
 const layout = {
   sheet: "Lista",
@@ -47,7 +48,7 @@ describe("lector de listas con IA", () => {
     expect(sheetPreview(workbook)).toContain('3: A=PE-AF100 | B=Freidora 5 L | C=$ 21.718,91 | D=21% | E=49999');
   });
 
-  it("arma la lista para el importador: sin costo o sin código no entra, sin IVA toma 21%", () => {
+  it("arma la lista para el importador: sin costo no entra, sin IVA toma 21%, sin código queda para cruzar por descripción", () => {
     const extraction: PriceListExtraction = {
       fileName: "lista.pdf",
       kind: "lista_precios",
@@ -65,14 +66,57 @@ describe("lector de listas con IA", () => {
       usage: { inputTokens: 0, outputTokens: 0 },
     };
     const list = toSupplierList(extraction);
-    expect(list.rows).toEqual([{ sourceCode: "PE-AF100", description: "Freidora", costDg: 1000, vatRate: 21, publicPrice: 2500 }]);
+    expect(list.rows).toEqual([
+      { sourceCode: "PE-AF100", description: "Freidora", costDg: 1000, vatRate: 21, publicPrice: 2500 },
+      { sourceCode: "", description: "Combo verano", costDg: 500, vatRate: 21, publicPrice: 0 },
+    ]);
     expect(list.period).toEqual({ month: 12, year: 2026, label: "12/2026" });
     expect(list.warnings).toEqual([
-      "Sin código en la lista (no se pueden cruzar): Combo verano.",
       "Sin precio de compra en la lista (no se cargan): PE-XX.",
       "La lista no dice el IVA; se toma 21%: PE-AF100.",
+      "Sin precio público en la lista: Combo verano.",
       "Repetidos en la lista con otro precio (se toma el primero): PE-AF100.",
       "Condición de la lista: Bonificación 10% por pago contado",
     ]);
+  });
+
+  it("propone por descripción solo productos libres, de filas sin cruce y que existan", async () => {
+    const list = {
+      period: null,
+      sheets: ["lista"],
+      warnings: [],
+      rows: [
+        { sourceCode: "PE-AF100", description: "Freidora", costDg: 1000, vatRate: 21, publicPrice: 2500 },
+        { sourceCode: "", description: "Mochila Elemental negra", costDg: 13403, vatRate: 21, publicPrice: 0 },
+        { sourceCode: "X-99", description: "Mochila Smith", costDg: 9000, vatRate: 21, publicPrice: 0 },
+        { sourceCode: "", description: "Botella térmica", costDg: 5000, vatRate: 21, publicPrice: 0 },
+      ],
+    };
+    const products = [
+      { code: "PE-AF100", supplierCode: "PE-AF100", name: "Freidora de aire" },
+      { code: "OG-ELEM", supplierCode: "OG-ELEM", name: "Mochila Elemental" },
+      { code: "OG-SMITH", supplierCode: "OG-SMITH", name: "Mochila Smith" },
+    ];
+    let prompt = "";
+    // Claude responde: fila 1 → OG-ELEM (bien), fila 0 → ya cruzó por código, fila 3 → producto que no existe,
+    // fila 2 → PE-AF100 (ya tomado por código).
+    const reply = { matches: [{ row: 1, product: "OG-ELEM", quantityNote: "" }, { row: 0, product: "OG-SMITH", quantityNote: "" }, { row: 3, product: "NO-EXISTE", quantityNote: "" }, { row: 2, product: "PE-AF100", quantityNote: "pack de 2" }] };
+    const client = {
+      beta: {
+        messages: {
+          stream: (params: { messages: { content: { text?: string }[] }[] }) => {
+            prompt = params.messages[0].content.map((block) => block.text ?? "").join(" / ");
+            return { finalMessage: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(reply) }], usage: { input_tokens: 10, output_tokens: 5 } }) };
+          },
+        },
+      },
+    } as unknown as Anthropic;
+    const result = await proposeDescriptionMatches(list, products, client);
+    expect(result.proposed).toBe(1);
+    expect(list.rows.map((row) => (row as { proposedCode?: string }).proposedCode)).toEqual([undefined, "OG-ELEM", undefined, undefined]);
+    expect(list.warnings).toEqual([]);
+    expect(prompt).not.toContain("PE-AF100 | ");
+    expect(prompt).toContain("1: Mochila Elemental negra");
+    expect(prompt).toContain("2: X-99 | Mochila Smith");
   });
 });

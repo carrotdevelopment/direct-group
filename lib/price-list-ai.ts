@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import * as XLSX from "xlsx";
 import { z } from "zod";
-import { parseAmount, parseVatRate, type SupplierList } from "@/lib/supplier-price-list";
+import { matchSupplierCode, parseAmount, parseVatRate, type SupplierList } from "@/lib/supplier-price-list";
 
 // Lectura con Claude de los documentos que mandan los proveedores (PDF o Excel, cualquier formato).
 // Primero dice qué es el documento (lista de precios, catálogo, factura, legajo…); si es una lista:
@@ -284,26 +284,23 @@ export function toSupplierList(extraction: PriceListExtraction): SupplierList {
     warnings: [...extraction.warnings],
   };
   const withoutCost: string[] = [];
-  const withoutCode: string[] = [];
   const assumedVat: string[] = [];
   const repeated = new Set<string>();
   const seen = new Map<string, SupplierList["rows"][number]>();
   for (const row of extraction.rows) {
     const label = row.code || row.description.slice(0, 40);
-    if (!row.code) {
-      withoutCode.push(label);
-      continue;
-    }
+    // Sin código ni descripción no hay forma de saber qué producto es.
+    if (!row.code && !row.description) continue;
     if (row.costNoVat === null) {
       withoutCost.push(label);
       continue;
     }
-    if (row.vatRate === null) assumedVat.push(row.code);
+    if (row.vatRate === null) assumedVat.push(label);
     const item = { sourceCode: row.code, description: row.description, costDg: row.costNoVat, vatRate: row.vatRate ?? 21, publicPrice: row.publicPrice ?? 0 };
-    const key = compactCode(row.code);
+    const key = row.code ? compactCode(row.code) : `#${compactCode(row.description)}`;
     const previous = seen.get(key);
     if (previous) {
-      if (previous.costDg !== item.costDg || previous.publicPrice !== item.publicPrice) repeated.add(row.code);
+      if (previous.costDg !== item.costDg || previous.publicPrice !== item.publicPrice) repeated.add(label);
       continue;
     }
     seen.set(key, item);
@@ -311,12 +308,73 @@ export function toSupplierList(extraction: PriceListExtraction): SupplierList {
   }
   const list = (items: string[]) => (items.length > 15 ? `${items.slice(0, 15).join(", ")} y ${items.length - 15} más` : items.join(", "));
   if (extraction.currency !== "ARS") result.warnings.push(`La lista dice que los precios están en ${extraction.currency === "USD" ? "dólares" : "más de una moneda"}: revisalos antes de cargar.`);
-  if (withoutCode.length) result.warnings.push(`Sin código en la lista (no se pueden cruzar): ${list(withoutCode)}.`);
   if (withoutCost.length) result.warnings.push(`Sin precio de compra en la lista (no se cargan): ${list(withoutCost)}.`);
   if (assumedVat.length) result.warnings.push(`La lista no dice el IVA; se toma 21%: ${list(assumedVat)}.`);
-  const noPublic = result.rows.filter((row) => !row.publicPrice).map((row) => row.sourceCode);
+  const noPublic = result.rows.filter((row) => !row.publicPrice).map((row) => row.sourceCode || row.description.slice(0, 40));
   if (noPublic.length) result.warnings.push(`Sin precio público en la lista: ${list(noPublic)}.`);
   if (repeated.size) result.warnings.push(`Repetidos en la lista con otro precio (se toma el primero): ${list([...repeated])}.`);
   for (const note of extraction.notes) result.warnings.push(`Condición de la lista: ${note}`);
   return result;
+}
+
+// ── Cruce por descripción ────────────────────────────────────────────────────
+
+const MatchResult = z.object({
+  matches: z.array(z.object({
+    row: z.number().int().describe("Número de fila de la lista."),
+    product: z.string().describe("Código del producto de Direct Group, tal como figura en la lista de productos."),
+    quantityNote: z
+      .string()
+      .describe("Si la fila y el producto no son la misma cantidad (por ejemplo, la lista es por unidad y el producto es un set de 6), explicalo en pocas palabras. Vacío si es la misma cantidad."),
+  })),
+});
+
+export type MatchableProduct = { code: string; supplierCode: string; name: string; brand?: string; description?: string };
+
+const MATCH_BATCH = 250;
+
+// Filas que no cruzan por código: Claude busca entre los productos del proveedor (que tampoco cruzaron) el que es
+// exactamente el mismo artículo y lo deja propuesto en proposedCode, para confirmar a mano en la vista previa.
+export async function proposeDescriptionMatches(list: SupplierList, products: MatchableProduct[], client = new Anthropic()) {
+  const usage: Usage = { inputTokens: 0, outputTokens: 0 };
+  const taken = new Set<string>();
+  const pending: number[] = [];
+  list.rows.forEach((row, index) => {
+    const match = matchSupplierCode(row.sourceCode, products);
+    if (match?.exact) taken.add(match.product.code);
+    else if (!match && row.description) pending.push(index);
+  });
+  const free = products.filter((product) => !taken.has(product.code));
+  if (!pending.length || !free.length) return { proposed: 0, usage };
+
+  const catalog = free
+    .map((product) => [product.code, product.supplierCode !== product.code ? product.supplierCode : "", product.name, product.brand ?? "", (product.description ?? "").slice(0, 160)]
+      .map((value) => value.replace(/\s+/g, " ").trim()).join(" | "))
+    .join("\n");
+  const codes = new Set(free.map((product) => product.code));
+  let proposed = 0;
+  const quantity: string[] = [];
+  for (let start = 0; start < pending.length; start += MATCH_BATCH) {
+    const batch = pending.slice(start, start + MATCH_BATCH);
+    const rows = batch.map((index) => `${index}: ${[list.rows[index].sourceCode, list.rows[index].description].filter(Boolean).join(" | ")}`).join("\n");
+    const { data, usage: used } = await ask(client, MatchResult, [
+      { type: "text", text: `Productos de Direct Group de este proveedor (código | código del proveedor | nombre | marca | descripción):\n${catalog}`, cache_control: { type: "ephemeral" } },
+      {
+        type: "text",
+        text: `Filas de la lista de precios del proveedor que no se pudieron cruzar por código (fila: código | descripción):\n${rows}\n\nPara cada fila que sea exactamente el mismo artículo que un producto de Direct Group (mismo modelo, capacidad, medida y variante; el color solo cuenta si el producto lo dice), devolvé la fila y el código del producto. Si el producto es un set o pack y la fila es por unidad (o al revés), cruzala igual y avisalo en quantityNote. Si dudás entre dos productos o ninguno es el mismo artículo, no la incluyas: es mejor dejarla sin cruzar que cruzarla mal. Cada producto, a lo sumo en una fila.`,
+      },
+    ], 16000);
+    usage.inputTokens += used.inputTokens;
+    usage.outputTokens += used.outputTokens;
+    for (const match of data.matches) {
+      const row = list.rows[match.row];
+      if (!row || !batch.includes(match.row) || !codes.has(match.product) || taken.has(match.product)) continue;
+      taken.add(match.product);
+      row.proposedCode = match.product;
+      proposed++;
+      if (match.quantityNote.trim()) quantity.push(`${row.sourceCode || row.description.slice(0, 40)} → ${match.product}: ${match.quantityNote.trim().replace(/\.+$/, "")}`);
+    }
+  }
+  if (quantity.length) list.warnings.push(`Cruzados por descripción con otra cantidad (revisá el precio antes de cargar): ${quantity.join("; ")}.`);
+  return { proposed, usage };
 }
