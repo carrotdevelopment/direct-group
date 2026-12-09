@@ -61,7 +61,7 @@ const sheetLayout = z.object({
   headerRow: z.number().int().describe("Número de fila de los títulos de columna."),
   codeColumn: column,
   descriptionColumn: column,
-  costColumn: column.describe("Precio de compra para Direct Group (mayorista / costo / neto). Si hay una columna por unidad y otra por set, pack o caja, la del set, pack o caja."),
+  costColumn: column.describe("Precio de compra para Direct Group (mayorista / costo / neto). Si hay una columna por unidad y otra por set, pack o caja, la del set, pack o caja. Si hay una columna de costo final con los descuentos ya aplicados, esa."),
   costIncludesVat: z.boolean(),
   vatColumn: column,
   fixedVatRate: z.number().nullable().describe("Alícuota única de IVA en % si la lista la aclara para todos y no hay columna."),
@@ -104,6 +104,7 @@ Reglas:
 - Los importes vienen con formato argentino (1.234,56): devolvelos como número (1234.56).
 - El precio de compra es el que paga Direct Group (lista mayorista, costo, precio neto, precio distribuidor). El precio público o PVP es el sugerido de venta al consumidor. Si hay una sola columna de precio y el documento no dice cuál es, tomala como precio de compra y aclaralo en notes.
 - Si la lista trae un precio de compra contado y otro a plazo, tomá el de plazo (es el que carga Direct Group) y mencioná el contado en notes.
+- Si la lista trae una columna con el costo final por producto con los descuentos y bonificaciones ya aplicados (por ejemplo "costo x producto", "costo final", "neto con descuento"), usá esa columna como precio de compra y discount en 0: los descuentos ya están adentro.
 - No apliques descuentos vos. Si el documento dice un descuento general sobre todo el precio de compra (de la lista o de una hoja), informalo en discount; los demás (por volumen, contado, por producto) van en notes.
 - El precio tiene que ser el de la unidad en que se vende el producto, la que nombra la descripción: si la descripción dice "Set x 6", "Pack x 12" o "Caja x 24", es el precio de ese set, pack o caja. Si la lista trae el precio por unidad y también por set o pack, usá el del set o pack. Si solo trae el precio por unidad de un producto que es un set, copiá ese precio y avisalo en la nota de la fila (o en notes).`;
 
