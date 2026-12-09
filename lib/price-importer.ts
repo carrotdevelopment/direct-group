@@ -15,6 +15,7 @@ import {
   matchSupplierCode,
   readSupplierPriceList,
   supplierPriceFormat,
+  type SupplierList,
   type SupplierListRow,
   type SupplierPriceFormat,
 } from "@/lib/supplier-price-list";
@@ -25,6 +26,8 @@ type ImportInput = {
   year: number;
   fileName: string;
   buffer: Buffer;
+  // Lista ya leída (por ejemplo, por Claude): se cruza con los productos sin volver a leer el archivo.
+  list?: SupplierList;
 };
 
 type PriceValues = Pick<ExcelPrice, "informedAt" | "costDg" | "vatRate" | "publicPrice">;
@@ -289,7 +292,6 @@ function rowToPrice(
 }
 
 function parseSupplierList(input: ImportInput, format: SupplierPriceFormat, allProducts: ExcelProduct[]): ParsedImport {
-  const products = productsForSupplier(input.supplier, allProducts);
   const list = readSupplierPriceList(input.buffer, format);
   if (!list.sheets.length) {
     return {
@@ -298,6 +300,12 @@ function parseSupplierList(input: ImportInput, format: SupplierPriceFormat, allP
       warnings: [`Busqué las columnas "${format.code[0]}", "${format.costDg[0]}", "${format.vatRate[0]}" y "${format.publicPrice[0]}" y no están. Si el proveedor cambió la lista, avisá para actualizarla.`],
     };
   }
+  return matchSupplierList(input, list, allProducts, format.markup);
+}
+
+// Cruza las filas de una lista con los productos del proveedor y arma los precios (y los avisos).
+function matchSupplierList(input: ImportInput, list: SupplierList, allProducts: ExcelProduct[], markup?: number): ParsedImport {
+  const products = productsForSupplier(input.supplier, allProducts);
   const matches = list.rows.map((row) => ({ row, match: matchSupplierCode(row.sourceCode, products) }));
   // Primero los códigos iguales: un parecido nunca ocupa el lugar de un producto que ya está en la lista.
   const taken = new Set<string>();
@@ -329,7 +337,6 @@ function parseSupplierList(input: ImportInput, format: SupplierPriceFormat, allP
   const real = (price: ExcelPrice) => calculateMarkup(price.costDg, price.vatRate, price.publicPrice);
   const belowCost = prices.filter((price) => real(price) <= 0).map((price) => price.uniqueCode);
   if (belowCost.length) warnings.push(`El precio público no supera el costo con IVA: ${belowCost.join(", ")}.`);
-  const { markup } = format;
   if (markup !== undefined) {
     const different = prices.filter((price) => Math.abs(real(price) - markup) > 0.5).map((price) => price.uniqueCode);
     if (different.length) warnings.push(`Se cargan con markup ${markup}%, pero los precios del archivo dan otro: ${different.join(", ")}.`);
@@ -609,7 +616,8 @@ export async function previewPriceImport(
   const allProducts = productSource.filter((product) => product.active);
   const extension = input.fileName.split(".").pop()?.toLowerCase();
   let parsed: ParsedImport;
-  if (extension === "pdf") parsed = await parsePdf(input, allProducts);
+  if (input.list) parsed = matchSupplierList(input, input.list, allProducts);
+  else if (extension === "pdf") parsed = await parsePdf(input, allProducts);
   else if (["xlsx", "xls", "xlsm", "csv"].includes(extension || "")) parsed = parseExcel(input, allProducts);
   else parsed = { prices: [], message: "Formato no soportado.", warnings: ["Usa PDF, XLSX, XLS, XLSM o CSV."] };
 

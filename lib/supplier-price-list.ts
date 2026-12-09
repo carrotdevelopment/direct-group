@@ -72,6 +72,10 @@ function vat(value: unknown): number | null {
   return round(parsed <= 1 ? parsed * 100 : parsed, 3);
 }
 
+// Para leer otras listas (las que lee Claude) con el mismo criterio.
+export const parseAmount = amount;
+export const parseVatRate = vat;
+
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 const PERIOD = new RegExp(`\\b(${MONTHS.join("|")}|setiembre)\\b\\D{0,6}(20\\d{2})\\b`);
 
