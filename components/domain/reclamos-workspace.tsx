@@ -1,16 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, History, Plus, RefreshCw, Search } from "lucide-react";
+import { AlertTriangle, History, PhoneCall, Plus, RefreshCw, Search } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
-  destinosReclamo, ESTADOS_CON_RESPUESTA, estadosReclamo, origenesReclamo, tiposReclamo,
-  type DestinoReclamo, type EstadoReclamo, type TipoReclamo,
+  destinosReclamo, ESTADOS_CON_RESPUESTA, estadosPedido, estadosReclamo, origenesReclamo, tiposReclamo,
+  type DestinoReclamo, type EstadoPedido, type EstadoReclamo, type TipoReclamo,
 } from "@/lib/reclamos";
-import type { CanjeCredicoop, FichaReclamo, FilaBandeja, ReclamoDelSocio, ResultadoRegistro } from "@/lib/reclamos-db";
+import type { CanjeCredicoop, FichaReclamo, FilaBandeja, PedidoLlamado, ReclamoDelSocio, ResultadoRegistro } from "@/lib/reclamos-db";
 
-type Panel = { tipo: "ficha"; id: number } | { tipo: "alta" } | { tipo: "historial" } | null;
+type Panel = { tipo: "ficha"; id: number } | { tipo: "alta" } | { tipo: "historial" } | { tipo: "pedidos" } | null;
 
 const input = "h-9 w-full rounded-xl border border-[#dbe4ef] bg-white px-3 text-xs outline-none focus:border-[#7da4d3]";
 const area = "w-full rounded-xl border border-[#dbe4ef] bg-white px-3 py-2 text-xs outline-none focus:border-[#7da4d3]";
@@ -96,6 +96,7 @@ export function ReclamosWorkspace({ puedeEditar, usuario }: { puedeEditar: boole
         <div className="flex gap-2 border-b border-[#e1e8f1] bg-white px-3 py-2">
           {puedeEditar && <Button size="sm" onClick={() => setPanel({ tipo: "alta" })}><Plus size={14} /> Nuevo reclamo</Button>}
           <Button size="sm" variant="secondary" onClick={() => setPanel({ tipo: "historial" })}><History size={14} /> Historial de un socio</Button>
+          <Button size="sm" variant="secondary" onClick={() => setPanel({ tipo: "pedidos" })}><PhoneCall size={14} /> Pedidos de llamado</Button>
         </div>
 
         <div className="flex-1 divide-y divide-[#e7edf4] overflow-y-auto">
@@ -134,6 +135,7 @@ export function ReclamosWorkspace({ puedeEditar, usuario }: { puedeEditar: boole
           <Alta alRegistrar={(resultado) => { void cargar(); setPanel({ tipo: "ficha", id: resultado.id }); }} />
         )}
         {panel?.tipo === "historial" && <HistorialSocio abrir={(id) => setPanel({ tipo: "ficha", id })} />}
+        {panel?.tipo === "pedidos" && <Pedidos puedeEditar={puedeEditar} />}
       </section>
     </div>
   );
@@ -151,6 +153,7 @@ function Dato({ titulo, valor }: { titulo: string; valor: React.ReactNode }) {
 const describirEvento = (accion: string, detalle: Record<string, unknown>) => {
   if (accion === "ALTA") return `Alta (${origenesReclamo[detalle.origen as keyof typeof origenesReclamo] ?? detalle.origen})`;
   if (accion === "REITERACION") return "Volvió a reclamar";
+  if (accion === "CORRECCION") return "Corrigió un dato en la misma llamada";
   if (accion === "CAMBIO") {
     const campo = String(detalle.campo);
     const valor = (v: unknown) =>
@@ -453,6 +456,77 @@ function HistorialSocio({ abrir }: { abrir: (id: number) => void }) {
             </table>
           </div>
         </>
+      )}
+    </div>
+  );
+}
+
+function Pedidos({ puedeEditar }: { puedeEditar: boolean }) {
+  const [todos, setTodos] = useState(false);
+  const [pedidos, setPedidos] = useState<PedidoLlamado[] | null>(null);
+  const [error, setError] = useState("");
+
+  const cargar = useCallback(async () => {
+    setError("");
+    try {
+      setPedidos((await pedir<{ pedidos: PedidoLlamado[] }>(`/api/reclamos/pedidos${todos ? "?todos=1" : ""}`)).pedidos);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudieron cargar los pedidos.");
+    }
+  }, [todos]);
+
+  useEffect(() => {
+    // Sincroniza la lista con el filtro elegido.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void cargar();
+  }, [cargar]);
+
+  async function cambiar(id: number, estado: EstadoPedido) {
+    setError("");
+    try {
+      await pedir(`/api/reclamos/pedidos/${id}`, { method: "PATCH", body: JSON.stringify({ estado }) });
+      await cargar();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo guardar.");
+    }
+  }
+
+  return (
+    <div className="grid gap-4">
+      <div className="flex items-center gap-3">
+        <h2 className="text-lg font-black text-[#062b5b]">Pedidos de llamado</h2>
+        <label className="flex items-center gap-2 text-xs font-semibold text-[#334b6b]">
+          <input type="checkbox" checked={todos} onChange={(e) => setTodos(e.target.checked)} /> Ver también los cerrados
+        </label>
+      </div>
+      <p className="text-xs text-[#5a6a82]">Quien llamó al agente y pidió hablar con una persona sin identificarse como socio.</p>
+      <MensajeError texto={error} />
+      {pedidos && pedidos.length === 0 && <p className="text-xs font-semibold text-[#5a6a82]">No hay pedidos pendientes.</p>}
+      {pedidos && pedidos.length > 0 && (
+        <div className="overflow-x-auto rounded-xl border border-[#e1e8f1]">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-[#f6f9fd] text-[11px] text-[#5a6a82]">
+              <tr>{["Pedido", "Fecha", "Nombre", "Teléfono", "Motivo", "Estado"].map((t) => <th key={t} className="p-2">{t}</th>)}</tr>
+            </thead>
+            <tbody>
+              {pedidos.map((p) => (
+                <tr key={p.id} className="border-t border-[#e7edf4] align-top">
+                  <td className="p-2 font-bold">{p.numero}</td>
+                  <td className="p-2">{fecha(p.createdAt, true)}</td>
+                  <td className="p-2">{p.nombre}</td>
+                  <td className="p-2">{p.telefono}</td>
+                  <td className="p-2">{p.descripcion}</td>
+                  <td className="p-2">
+                    <select aria-label={`Estado de ${p.numero}`} disabled={!puedeEditar} value={p.estado}
+                      onChange={(e) => void cambiar(p.id, e.target.value as EstadoPedido)} className={`${input} w-auto`}>
+                      {Object.entries(estadosPedido).map(([clave, nombre]) => <option key={clave} value={clave}>{nombre}</option>)}
+                    </select>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   );

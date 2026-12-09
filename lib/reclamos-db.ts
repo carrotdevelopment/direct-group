@@ -2,8 +2,8 @@ import "server-only";
 import { Prisma } from "../node_modules/.prisma/excel-client";
 import { excelPostgres } from "@/lib/excel-postgres-client";
 import {
-  debeEscalar, decidirRegistro, destinoPorTipo, enmascararDni, estaCerrado, estaVencido, numeroReclamo, validarAlta, validarCambio,
-  type AltaReclamo, type DestinoReclamo, type EstadoReclamo, type OrigenReclamo, type TipoReclamo,
+  debeEscalar, decidirRegistro, estadosPedido, NOMBRE_DESCONOCIDO, destinoPorTipo, enmascararDni, estaCerrado, estaVencido, numeroReclamo, validarAlta, validarCambio,
+  type AltaReclamo, type DestinoReclamo, type EstadoPedido, type EstadoReclamo, type OrigenReclamo, type TipoReclamo,
 } from "@/lib/reclamos";
 
 export class ReclamoError extends Error {
@@ -61,7 +61,15 @@ export async function buscarCanje(idRedencion: string, tx: Tx = excelPostgres): 
   };
 }
 
-export type QuienRegistra = { usuario: string; origen: OrigenReclamo; callId?: string | null; clave?: string | null };
+export type QuienRegistra = {
+  usuario: string;
+  origen: OrigenReclamo;
+  callId?: string | null;
+  clave?: string | null;
+  // Lo que sabe del canje quien registra, por si no está en los egresos de Credicoop (por ejemplo, un canje
+  // que todavía no llegó en un archivo SOLIC_).
+  canjeRespaldo?: Partial<CanjeCredicoop> | null;
+};
 
 export type ResultadoRegistro = {
   id: number;
@@ -72,19 +80,21 @@ export type ResultadoRegistro = {
   estado: EstadoReclamo;
   respuestaParaSocio: string | null;
   reclamoAnterior: string | null;
+  fecha: string;
 };
 
-type Base = { id: number; estado: EstadoReclamo; respuesta: string | null; anterior: number | null; veces: number };
+type Base = { id: number; estado: EstadoReclamo; respuesta: string | null; anterior: number | null; veces: number; fecha: Date };
 
 async function resultado(tx: Tx, id: number, reiteracion: boolean): Promise<ResultadoRegistro> {
   const [row] = await tx.$queryRaw<Base[]>`
     select r.id::int as id, r.estado, r.respuesta_para_socio as respuesta, r.reclamo_anterior_id::int as anterior,
-      1 + (select count(*) from reclamos_reiteraciones x where x.reclamo_id = r.id)::int as veces
+      1 + (select count(*) from reclamos_reiteraciones x where x.reclamo_id = r.id)::int as veces, r.created_at as fecha
     from reclamos r where r.id = ${id}`;
   if (!row) throw new ReclamoError("El reclamo no existe.", 404);
   return {
     id: row.id, numero: numeroReclamo(row.id), reiteracion, veces: row.veces, escalar: debeEscalar(row.veces, row.estado),
     estado: row.estado, respuestaParaSocio: row.respuesta, reclamoAnterior: row.anterior ? numeroReclamo(row.anterior) : null,
+    fecha: row.fecha.toISOString(),
   };
 }
 
@@ -109,7 +119,21 @@ export async function registrarReclamo(input: unknown, quien: QuienRegistra): Pr
         union all
         select reclamo_id::int, true from reclamos_reiteraciones where clave = ${clave}
         limit 1`;
-      if (previo) return resultado(tx, previo.id, previo.reiteracion);
+      if (previo) {
+        // El mismo pedido otra vez: el socio corrigió un dato en la misma llamada. Se actualiza lo que registró.
+        if (previo.reiteracion) {
+          await tx.$executeRaw`
+            update reclamos_reiteraciones set descripcion = ${alta.descripcion}, telefono = coalesce(${alta.telefono}, telefono)
+            where clave = ${clave}`;
+        } else {
+          await tx.$executeRaw`
+            update reclamos set descripcion = ${alta.descripcion}, telefono = coalesce(${alta.telefono}, telefono),
+              mail = coalesce(${alta.mail}, mail), direccion_nueva = coalesce(${alta.direccionNueva}, direccion_nueva), updated_at = now()
+            where clave = ${clave}`;
+        }
+        await evento(tx, previo.id, "CORRECCION", { origen: quien.origen, callId: quien.callId ?? null }, quien.usuario);
+        return resultado(tx, previo.id, previo.reiteracion);
+      }
     }
     // Un socio a la vez: dos registros simultáneos del mismo DNI no abren dos reclamos iguales.
     await tx.$executeRaw`select pg_advisory_xact_lock(hashtext(${`reclamos:${alta.dni}`}))`;
@@ -130,15 +154,18 @@ export async function registrarReclamo(input: unknown, quien: QuienRegistra): Pr
       return resultado(tx, decision.reclamoId, true);
     }
 
-    const canje = alta.idRedencion ? await buscarCanje(alta.idRedencion, tx) : null;
+    const encontrado = alta.idRedencion ? await buscarCanje(alta.idRedencion, tx) : null;
+    const respaldo = quien.canjeRespaldo && alta.idRedencion ? { ...quien.canjeRespaldo, idRedencion: alta.idRedencion } : null;
+    const canje = encontrado ?? respaldo;
+    const apellidoNombre = alta.apellidoNombre === NOMBRE_DESCONOCIDO && encontrado?.apellidoNombre ? encontrado.apellidoNombre : alta.apellidoNombre;
     const [nuevo] = await tx.$queryRaw<{ id: number }[]>`
       insert into reclamos (tipo, destino, origen, dni, apellido_nombre, id_redencion, canje, descripcion, telefono, mail,
         direccion_nueva, puntos_al_reclamar, reclamo_anterior_id, call_id, clave, created_by)
-      values (${alta.tipo}, ${destinoPorTipo(alta.tipo)}, ${quien.origen}, ${alta.dni}, ${alta.apellidoNombre}, ${alta.idRedencion},
+      values (${alta.tipo}, ${destinoPorTipo(alta.tipo)}, ${quien.origen}, ${alta.dni}, ${apellidoNombre}, ${alta.idRedencion},
         ${canje ? JSON.stringify(canje) : null}::jsonb, ${alta.descripcion}, ${alta.telefono}, ${alta.mail}, ${alta.direccionNueva},
         ${alta.puntos}, ${decision.anteriorId}, ${quien.callId ?? null}, ${clave}, ${quien.usuario})
       returning id::int as id`;
-    await evento(tx, nuevo.id, "ALTA", { origen: quien.origen, callId: quien.callId ?? null, canjeEncontrado: !!canje }, quien.usuario);
+    await evento(tx, nuevo.id, "ALTA", { origen: quien.origen, callId: quien.callId ?? null, canjeEncontrado: !!encontrado }, quien.usuario);
     return resultado(tx, nuevo.id, false);
   });
 }
@@ -307,4 +334,84 @@ export async function historialSocio(dniTexto: unknown): Promise<ReclamoDelSocio
     fecha: row.fecha.toISOString(), veces: 1 + (row.fechas?.length ?? 0), fechas: (row.fechas ?? []).map((f) => f.toISOString()),
     pasadoAGestion: iso(row.gestion), respondido: iso(row.respondido), cerrado: iso(row.cerrado), respuestaParaSocio: row.respuesta,
   }));
+}
+
+export type ReclamoParaAgente = {
+  idReclamo: string; tipo: TipoReclamo; idCanje: string | null; fecha: string; estado: EstadoReclamo;
+  respuestaParaSocio: string | null; descripcion: string; veces: number; reclamoAnterior: string | null;
+};
+
+// Lo que el agente puede saber de los reclamos del socio: sin nota interna ni datos de gestión.
+export async function reclamosParaAgente(dniTexto: unknown, soloAbiertos: boolean): Promise<ReclamoParaAgente[]> {
+  const dni = String(dniTexto ?? "").replace(/\D/g, "");
+  if (!/^\d{7,8}$/.test(dni)) throw new ReclamoError("El DNI tiene que tener 7 u 8 cifras.");
+  const abiertos = soloAbiertos ? Prisma.sql`and r.estado not in ('CERRADO', 'DESCARTADO')` : Prisma.empty;
+  const rows = await excelPostgres.$queryRaw<{
+    id: number; tipo: TipoReclamo; idCanje: string | null; fecha: Date; estado: EstadoReclamo; respuesta: string | null;
+    descripcion: string; veces: number; anterior: number | null;
+  }[]>(Prisma.sql`
+    select r.id::int as id, r.tipo, r.id_redencion as "idCanje", r.created_at as fecha, r.estado,
+      r.respuesta_para_socio as respuesta, r.descripcion, r.reclamo_anterior_id::int as anterior,
+      1 + (select count(*) from reclamos_reiteraciones x where x.reclamo_id = r.id)::int as veces
+    from reclamos r where r.dni = ${dni} ${abiertos}
+    order by r.created_at desc
+    limit 50`);
+  return rows.map((row) => ({
+    idReclamo: numeroReclamo(row.id), tipo: row.tipo, idCanje: row.idCanje, fecha: row.fecha.toISOString(), estado: row.estado,
+    respuestaParaSocio: row.respuesta, descripcion: row.descripcion, veces: row.veces,
+    reclamoAnterior: row.anterior ? numeroReclamo(row.anterior) : null,
+  }));
+}
+
+export type PedidoLlamado = {
+  id: number; numero: string; callId: string; nombre: string; telefono: string; descripcion: string; estado: EstadoPedido;
+  nota: string | null; actualizadoPor: string | null; createdAt: string; updatedAt: string;
+};
+
+const numeroPedido = (id: number) => `L-${String(id).padStart(5, "0")}`;
+type PedidoRow = Omit<PedidoLlamado, "numero" | "createdAt" | "updatedAt"> & { createdAt: Date; updatedAt: Date };
+const pedido = (row: PedidoRow): PedidoLlamado => ({
+  ...row, numero: numeroPedido(row.id), createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(),
+});
+const columnasPedido = Prisma.sql`id::int as id, call_id as "callId", nombre, telefono, descripcion, estado, nota,
+  updated_by as "actualizadoPor", created_at as "createdAt", updated_at as "updatedAt"`;
+
+// Uno por llamada: si quien llama corrige el nombre o el teléfono, se actualiza el mismo pedido.
+export async function registrarPedidoLlamado(input: unknown): Promise<PedidoLlamado> {
+  const row = (input ?? {}) as Record<string, unknown>;
+  const callId = String(row.callId ?? "").trim().slice(0, 100);
+  const nombre = String(row.nombre ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+  const telefono = String(row.telefono ?? "").replace(/\D/g, "");
+  const descripcion = String(row.descripcion ?? "").trim().slice(0, 2000);
+  if (!callId) throw new ReclamoError("Falta el identificador de la llamada.");
+  if (!nombre) throw new ReclamoError("Falta el nombre de quien llama.");
+  if (!/^\d{8,13}$/.test(telefono)) throw new ReclamoError("El teléfono tiene que tener entre 8 y 13 cifras, con código de área.");
+  if (!descripcion) throw new ReclamoError("Falta el motivo del pedido.");
+  const [guardado] = await excelPostgres.$queryRaw<PedidoRow[]>(Prisma.sql`
+    insert into pedidos_llamado (call_id, nombre, telefono, descripcion)
+    values (${callId}, ${nombre}, ${telefono}, ${descripcion})
+    on conflict (call_id) do update
+      set nombre = excluded.nombre, telefono = excluded.telefono, descripcion = excluded.descripcion, updated_at = now()
+    returning ${columnasPedido}`);
+  return pedido(guardado);
+}
+
+export async function listarPedidos(soloAbiertos: boolean): Promise<PedidoLlamado[]> {
+  const filtro = soloAbiertos ? Prisma.sql`where estado in ('ABIERTO', 'SIN_CONTACTO')` : Prisma.empty;
+  const rows = await excelPostgres.$queryRaw<PedidoRow[]>(Prisma.sql`
+    select ${columnasPedido} from pedidos_llamado ${filtro} order by created_at asc limit 500`);
+  return rows.map(pedido);
+}
+
+export async function actualizarPedido(id: number, input: unknown, usuario: string): Promise<PedidoLlamado> {
+  const row = (input ?? {}) as Record<string, unknown>;
+  const estado = row.estado;
+  if (typeof estado !== "string" || !(estado in estadosPedido)) throw new ReclamoError("Estado desconocido.");
+  const nota = row.nota === undefined ? null : String(row.nota ?? "").trim().slice(0, 2000);
+  const [guardado] = await excelPostgres.$queryRaw<PedidoRow[]>(Prisma.sql`
+    update pedidos_llamado set estado = ${estado}, nota = coalesce(${nota}, nota), updated_by = ${usuario}, updated_at = now()
+    where id = ${id}
+    returning ${columnasPedido}`);
+  if (!guardado) throw new ReclamoError("El pedido no existe.", 404);
+  return pedido(guardado);
 }

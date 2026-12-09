@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { accessModules, hasModule, pageModule } from "@/lib/module-access";
 import {
-  ACCESO_RECLAMOS, debeEscalar, decidirRegistro, destinoPorTipo, diasHabilesEntre, enmascararDni, estaVencido, normalizarDni, numeroReclamo,
+  ACCESO_RECLAMOS, claveAgente, debeEscalar, decidirRegistro, destinoPorTipo, diasHabilesEntre, enmascararDni, estaVencido, normalizarDni, numeroReclamo,
   validarAlta, validarCambio, type EstadoReclamo, type TipoReclamo,
 } from "@/lib/reclamos";
 
@@ -33,9 +33,17 @@ describe("reclamos: reiteración", () => {
       .toEqual({ tipo: "REITERACION", reclamoId: 1 });
   });
   it("sin canje, se compara por tipo", () => {
+    const reintegro = { dni: "30111222", idRedencion: null, tipo: "REINTEGRO_PUNTOS" as TipoReclamo };
+    expect(decidirRegistro(reintegro, [existente(1, "REINTEGRO_PUNTOS", "NUEVO", null)]).tipo).toBe("REITERACION");
+    expect(decidirRegistro(reintegro, [existente(1, "REINTEGRO_PUNTOS", "NUEVO", "900100")]).tipo).toBe("NUEVO");
+  });
+  it("Otro nunca se suma como reiteración", () => {
     const otro = { dni: "30111222", idRedencion: null, tipo: "OTRO" as TipoReclamo };
-    expect(decidirRegistro(otro, [existente(1, "OTRO", "NUEVO", null)]).tipo).toBe("REITERACION");
-    expect(decidirRegistro(otro, [existente(1, "OTRO", "NUEVO", "900100")]).tipo).toBe("NUEVO");
+    expect(decidirRegistro(otro, [existente(1, "OTRO", "NUEVO", null)])).toEqual({ tipo: "NUEVO", anteriorId: null });
+  });
+  it("la clave del agente junta la familia y el canje de una llamada", () => {
+    expect(claveAgente("c1", "REENVIO", "900100")).toBe(claveAgente("c1", "NO_RECIBIO", "900100"));
+    expect(claveAgente("c1", "GARANTIA", null)).toBe("agente:c1:GARANTIA:");
   });
   it("a la tercera vez se marca para supervisión, salvo que ya esté cerrado", () => {
     expect(debeEscalar(2, "NUEVO")).toBe(false);

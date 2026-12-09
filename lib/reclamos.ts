@@ -16,6 +16,7 @@ export const tiposReclamo = {
   GARANTIA: "Garantía",
   FACTURA: "Factura",
   REINTEGRO_PUNTOS: "Reintegro de puntos",
+  ANULACION: "Anulación de canje",
   OTRO: "Otro",
 } as const;
 export type TipoReclamo = keyof typeof tiposReclamo;
@@ -37,6 +38,9 @@ export const destinosReclamo = {
   REINTEGRO: "Reintegros de puntos",
 } as const;
 export type DestinoReclamo = keyof typeof destinosReclamo;
+
+export const estadosPedido = { ABIERTO: "Abierto", CONTACTADO: "Contactado", SIN_CONTACTO: "Sin contacto", CERRADO: "Cerrado" } as const;
+export type EstadoPedido = keyof typeof estadosPedido;
 
 export const origenesReclamo = { AGENTE: "Agente telefónico", OPERADOR: "Operador" } as const;
 export type OrigenReclamo = keyof typeof origenesReclamo;
@@ -61,6 +65,9 @@ export const estaCerrado = (estado: EstadoReclamo) => ESTADOS_CERRADOS.includes(
 export const familiaDe = (tipo: TipoReclamo) => FAMILIA[tipo] ?? tipo;
 export const destinoPorTipo = (tipo: TipoReclamo): DestinoReclamo => (tipo === "REINTEGRO_PUNTOS" ? "REINTEGRO" : "LOGISTICA");
 export const debeEscalar = (veces: number, estado: EstadoReclamo) => veces >= VECES_PARA_ESCALAR && !estaCerrado(estado);
+
+// El banco todavía no da el nombre del socio: si el agente no lo tiene, se toma del canje o queda esto.
+export const NOMBRE_DESCONOCIDO = "Sin nombre";
 
 export const numeroReclamo = (id: number | bigint | string) => `R-${String(id).padStart(5, "0")}`;
 
@@ -90,8 +97,10 @@ export type Decision =
   | { tipo: "NUEVO"; anteriorId: number | null };
 
 // Si el socio ya tiene abierto el mismo reclamo (mismo canje y misma familia de tipo), se suma una reiteración;
-// si el último igual está cerrado, se abre uno nuevo que apunta a él.
+// si el último igual está cerrado, se abre uno nuevo que apunta a él. Es la misma regla que tenía el agente.
 export function decidirRegistro(nuevo: ReclamoComparable, existentes: ReclamoExistente[]): Decision {
+  // "Otro" junta cosas distintas (por ejemplo, pedir hablar con una persona): nunca se suma como reiteración.
+  if (nuevo.tipo === "OTRO") return { tipo: "NUEVO", anteriorId: null };
   const iguales = existentes
     .filter((r) => r.dni === nuevo.dni && (r.idRedencion ?? "") === (nuevo.idRedencion ?? "") && familiaDe(r.tipo) === familiaDe(nuevo.tipo))
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id - a.id);
@@ -192,4 +201,10 @@ export function validarCambio(input: unknown, actual: { estado: EstadoReclamo; r
     return { ok: false, error: `Para pasarlo a ${estadosReclamo[estado]} cargá la respuesta para el socio.` };
   }
   return { ok: true, cambio };
+}
+
+// Clave de idempotencia de lo que registra el agente: en una llamada, el mismo reclamo (familia y canje) es uno
+// solo; si se repite, el socio corrigió un dato (por ejemplo, el teléfono).
+export function claveAgente(callId: string, tipo: TipoReclamo, idRedencion: string | null) {
+  return `agente:${callId}:${familiaDe(tipo)}:${idRedencion ?? ""}`;
 }
