@@ -35,6 +35,10 @@ export type SupplierListRow = {
   publicPrice: number;
   // Producto que propuso Claude por descripción cuando el código no cruza: queda para confirmar.
   proposedCode?: string;
+  // La lista no dice el IVA de esta fila: se tomó 21%.
+  vatAssumed?: boolean;
+  // El mismo producto aparece más de una vez con otro precio: quedó el primero.
+  repeatedPrice?: boolean;
 };
 
 export type SupplierList = {
@@ -43,6 +47,8 @@ export type SupplierList = {
   period: { month: number; year: number; label: string } | null;
   sheets: string[];
   warnings: string[];
+  // Cómo se leyó la lista (columnas, condiciones): informativo, no hay que revisarlo.
+  notes?: string[];
 };
 
 const plain = (value: unknown) =>
@@ -67,9 +73,16 @@ function amount(value: unknown): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-// 0,105 y 10,5 son la misma alícuota.
+const KNOWN_VAT_RATES = [2.5, 5, 10.5, 21, 27];
+
+// 0,105 y 10,5 son la misma alícuota. También entiende texto como "IVA 10.5%" o "10,5 %".
 function vat(value: unknown): number | null {
-  const parsed = amount(value);
+  let parsed = amount(value);
+  if (parsed === null && typeof value === "string") {
+    const found = value.match(/\d+(?:[.,]\d+)?/);
+    const rate = found ? Number(found[0].replace(",", ".")) : NaN;
+    if (KNOWN_VAT_RATES.includes(rate)) parsed = rate;
+  }
   if (parsed === null || parsed <= 0) return null;
   return round(parsed <= 1 ? parsed * 100 : parsed, 3);
 }

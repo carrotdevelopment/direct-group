@@ -300,38 +300,26 @@ export function toSupplierList(extraction: PriceListExtraction): SupplierList {
       : null,
     sheets: extraction.kind === "lista_precios" ? ["lista"] : [],
     warnings: [...extraction.warnings],
+    notes: [...extraction.notes],
   };
-  const withoutCost: string[] = [];
-  const assumedVat: string[] = [];
-  const repeated = new Set<string>();
   const seen = new Map<string, SupplierList["rows"][number]>();
   for (const row of extraction.rows) {
-    const label = row.code || row.description.slice(0, 40);
     // Sin código ni descripción no hay forma de saber qué producto es.
     if (!row.code && !row.description) continue;
-    if (row.costNoVat === null) {
-      withoutCost.push(label);
-      continue;
-    }
-    if (row.vatRate === null) assumedVat.push(label);
-    const item = { sourceCode: row.code, description: row.description, costDg: row.costNoVat, vatRate: row.vatRate ?? 21, publicPrice: row.publicPrice ?? 0 };
+    // Sin precio de compra no hay nada para cargar.
+    if (row.costNoVat === null) continue;
+    const item: SupplierList["rows"][number] = { sourceCode: row.code, description: row.description, costDg: row.costNoVat, vatRate: row.vatRate ?? 21, publicPrice: row.publicPrice ?? 0 };
+    if (row.vatRate === null) item.vatAssumed = true;
     const key = row.code ? compactCode(row.code) : `#${compactCode(row.description)}`;
     const previous = seen.get(key);
     if (previous) {
-      if (previous.costDg !== item.costDg || previous.publicPrice !== item.publicPrice) repeated.add(label);
+      if (previous.costDg !== item.costDg || previous.publicPrice !== item.publicPrice) previous.repeatedPrice = true;
       continue;
     }
     seen.set(key, item);
     result.rows.push(item);
   }
-  const list = (items: string[]) => (items.length > 15 ? `${items.slice(0, 15).join(", ")} y ${items.length - 15} más` : items.join(", "));
   if (extraction.currency !== "ARS") result.warnings.push(`La lista dice que los precios están en ${extraction.currency === "USD" ? "dólares" : "más de una moneda"}: revisalos antes de cargar.`);
-  if (withoutCost.length) result.warnings.push(`Sin precio de compra en la lista (no se cargan): ${list(withoutCost)}.`);
-  if (assumedVat.length) result.warnings.push(`La lista no dice el IVA; se toma 21%: ${list(assumedVat)}.`);
-  const noPublic = result.rows.filter((row) => !row.publicPrice).map((row) => row.sourceCode || row.description.slice(0, 40));
-  if (noPublic.length) result.warnings.push(`Sin precio público en la lista: ${list(noPublic)}.`);
-  if (repeated.size) result.warnings.push(`Repetidos en la lista con otro precio (se toma el primero): ${list([...repeated])}.`);
-  for (const note of extraction.notes) result.warnings.push(`Condición de la lista: ${note}`);
   return result;
 }
 

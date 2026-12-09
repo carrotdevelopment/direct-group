@@ -11,13 +11,14 @@ export const samePriceValues = (row: PricePreviewRow, other: { costDg: number; v
 export async function previewPriceLists(lists: PriceListFile[], month: number, year: number): Promise<PriceImportPreview> {
   const prices = new Map<string, PricePreviewRow>();
   const repeated = new Set<string>();
-  const result: PriceImportPreview = { prices: [], message: "", warnings: [], unmatched: [] };
+  const result: PriceImportPreview = { prices: [], message: "", warnings: [], notes: [], unmatched: [] };
   const messages: string[] = [];
   for (const list of lists) {
     const preview = await previewPriceImport({ supplier: list.supplier, month, year, fileName: list.fileName, buffer: Buffer.from(list.content), list: list.list });
     messages.push(preview.message);
     if (list.warning) result.warnings.push(list.warning);
     result.warnings.push(...preview.warnings.filter((warning) => !result.warnings.includes(warning)));
+    result.notes.push(...preview.notes.map((note) => (lists.length > 1 ? `${list.fileName}: ${note}` : note)));
     result.unmatched.push(...preview.unmatched);
     for (const row of preview.prices) {
       const key = row.uniqueCode.toLowerCase();

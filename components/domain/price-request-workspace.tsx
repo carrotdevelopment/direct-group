@@ -185,6 +185,7 @@ export function PriceRequestWorkspace() {
   const [reviewing, setReviewing] = useState<ReceivedListGroup | null>(null);
   const importSection = useRef<HTMLElement>(null);
   const [importWarnings, setImportWarnings] = useState<string[]>([]);
+  const [importNotes, setImportNotes] = useState<string[]>([]);
   const [importStatus, setImportStatus] = useState("");
   const [importProcessing, setImportProcessing] = useState(false);
   const [importSaving, setImportSaving] = useState(false);
@@ -384,6 +385,7 @@ export function PriceRequestWorkspace() {
     setImportUnmatched([]);
     setImportSelected(new Set());
     setImportWarnings([]);
+    setImportNotes([]);
     setImportStatus("");
   }
 
@@ -419,6 +421,7 @@ export function PriceRequestWorkspace() {
         unmatched?: SupplierListRow[];
         message?: string;
         warnings?: string[];
+        notes?: string[];
       };
       if (!response.ok) {
         throw new Error(data.message || "No pude procesar el archivo.");
@@ -428,6 +431,7 @@ export function PriceRequestWorkspace() {
       setImportUnmatched(data.unmatched ?? []);
       setImportSelected(initialSelection(previewRows));
       setImportWarnings(data.warnings ?? []);
+      setImportNotes(data.notes ?? []);
       setImportStatus(
         previewRows.length
           ? data.message || "Preview listo."
@@ -1135,7 +1139,7 @@ export function PriceRequestWorkspace() {
           </div>
         )}
 
-        {(importStatus || importWarnings.length > 0) && (
+        {(importStatus || importWarnings.length > 0 || importNotes.length > 0) && (
           <div className="space-y-2 border-b border-[#e7edf4] px-5 py-3 text-[11px] font-semibold text-[#5a6a82]">
             {importStatus && <div>{importStatus}</div>}
             {importWarnings.map((warning) => (
@@ -1146,6 +1150,14 @@ export function PriceRequestWorkspace() {
                 {warning}
               </div>
             ))}
+            {importNotes.length > 0 && (
+              <details className="rounded-xl border border-[#e7edf4] px-3 py-2">
+                <summary className="cursor-pointer text-[#425979]">Cómo se leyó la lista ({importNotes.length} {importNotes.length === 1 ? "nota" : "notas"})</summary>
+                <ul className="mt-2 list-disc space-y-1 pl-4 font-medium">
+                  {importNotes.map((note) => <li key={note}>{note}</li>)}
+                </ul>
+              </details>
+            )}
           </div>
         )}
 

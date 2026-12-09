@@ -55,12 +55,15 @@ type ParsedImport = {
   warnings: string[];
   unmatched?: SupplierListRow[];
   sources?: Map<string, { sourceCode: string; needsReview: boolean; byDescription?: boolean }>;
+  notes?: string[];
 };
 
 export type PriceImportPreview = {
   prices: PricePreviewRow[];
   message: string;
   warnings: string[];
+  // Cómo se leyó la lista (columnas, condiciones): se muestra plegado, no hay que revisarlo.
+  notes: string[];
   // Filas del archivo que no son de ningún producto cargado.
   unmatched: SupplierListRow[];
 };
@@ -306,6 +309,9 @@ function parseSupplierList(input: ImportInput, format: SupplierPriceFormat, allP
   return matchSupplierList(input, list, allProducts, format.markup);
 }
 
+const LEGACY_NOTE = "Condición de la lista: ";
+const LEGACY_ROW_WARNINGS = ["La lista no dice el IVA", "Sin precio público en la lista", "Sin precio de compra en la lista", "Repetidos en la lista con otro precio"];
+
 // Cruza las filas de una lista con los productos del proveedor y arma los precios (y los avisos).
 function matchSupplierList(input: ImportInput, list: SupplierList, allProducts: ExcelProduct[], markup?: number): ParsedImport {
   const products = productsForSupplier(input.supplier, allProducts);
@@ -328,6 +334,8 @@ function matchSupplierList(input: ImportInput, list: SupplierList, allProducts: 
   const sources: ParsedImport["sources"] = new Map();
   const unmatched: SupplierListRow[] = [];
   const prices: ExcelPrice[] = [];
+  const vatAssumed: string[] = [];
+  const repeatedPrice: string[] = [];
   for (const { row, match, byDescription } of matches) {
     if (!match || !chosen.has(row)) {
       unmatched.push(row);
@@ -335,10 +343,21 @@ function matchSupplierList(input: ImportInput, list: SupplierList, allProducts: 
     }
     const price = rowToPrice(input, match.product, prices.length, row);
     prices.push(price);
+    if (row.vatAssumed) vatAssumed.push(price.uniqueCode);
+    if (row.repeatedPrice) repeatedPrice.push(price.uniqueCode);
     sources.set(price.id, { sourceCode: row.sourceCode || row.description, needsReview: !match.exact, byDescription });
   }
 
-  const warnings = [...list.warnings];
+  // Los avisos hablan solo de los productos que se cargan; cómo se leyó la lista va aparte, plegado.
+  // (Las lecturas viejas traían esas notas y los avisos de toda la lista mezclados en warnings.)
+  const notes = [...(list.notes ?? [])];
+  const warnings: string[] = [];
+  for (const warning of list.warnings) {
+    if (warning.startsWith(LEGACY_NOTE)) notes.push(warning.slice(LEGACY_NOTE.length));
+    else if (!LEGACY_ROW_WARNINGS.some((prefix) => warning.startsWith(prefix))) warnings.push(warning);
+  }
+  if (vatAssumed.length) warnings.push(`La lista no dice el IVA; se toma 21%: ${vatAssumed.join(", ")}.`);
+  if (repeatedPrice.length) warnings.push(`Repetidos en la lista con otro precio (se toma el primero): ${repeatedPrice.join(", ")}.`);
   if (list.period && (list.period.month !== input.month || list.period.year !== input.year)) {
     warnings.push(`El archivo dice ${list.period.label} y se va a cargar con fecha 01/${String(input.month).padStart(2, "0")}/${input.year}. Si no corresponde, cambiá el mes y volvé a procesar.`);
   }
@@ -354,6 +373,7 @@ function matchSupplierList(input: ImportInput, list: SupplierList, allProducts: 
     unmatched,
     sources,
     warnings,
+    notes,
     message: prices.length
       ? `${list.rows.length} precios leídos de ${input.fileName}: ${prices.length} son de productos cargados.`
       : `Leí ${list.rows.length} precios de ${input.fileName}, pero ninguno es de un producto activo de ${input.supplier}.`,
@@ -677,6 +697,8 @@ export async function previewPriceImport(
   const warnings = keptPublicPrice
     ? [...general, ...parsed.warnings, `La lista no trae precio público para ${keptPublicPrice} productos: se calculó con el mismo mark up del último precio cargado. Revisalo antes de confirmar.`]
     : [...general, ...parsed.warnings];
+  const noPublic = rows.filter((row) => !(row.publicPrice > 0)).map((row) => row.uniqueCode);
+  if (noPublic.length) warnings.push(`Sin precio público en la lista ni uno anterior para calcularlo (queda en 0): ${noPublic.join(", ")}.`);
   return {
     message: parsed.message,
     warnings: jumps.length
@@ -685,6 +707,7 @@ export async function previewPriceImport(
           `Costo a menos de la mitad o a más del doble del último cargado (puede ser precio por unidad en vez de por set, o al revés); quedan sin marcar: ${shown}${jumps.length > 15 ? ` y ${jumps.length - 15} más` : ""}.`,
         ]
       : warnings,
+    notes: parsed.notes ?? [],
     unmatched: parsed.unmatched ?? [],
     prices: rows,
   };

@@ -43,6 +43,17 @@ describe("lector de listas con IA", () => {
     expect(row.costNoVat).toBe(17949.51);
   });
 
+  it("entiende el IVA escrito como texto (\"IVA 10.5%\")", () => {
+    const withText = XLSX.utils.aoa_to_sheet([
+      ["Lista"],
+      ["Código", "Descripción", "Neto", "IVA", "PVP"],
+      ["A10", "Tablet", 221687.65, "IVA 10.5%", 369999],
+      ["B20", "Notebook", 1000, "IVA 21%", 2000],
+      ["C30", "Otro", 1000, "sin dato", 2000],
+    ]);
+    expect(readSheetRows(withText, layout).map((row) => row.vatRate)).toEqual([10.5, 21, null]);
+  });
+
   it("aplica el descuento general que dice la hoja al costo, no al PVP", () => {
     const [row] = readSheetRows(sheet(), { ...layout, discount: 25 });
     expect(row.costNoVat).toBe(16289.18);
@@ -76,18 +87,14 @@ describe("lector de listas con IA", () => {
       usage: { inputTokens: 0, outputTokens: 0 },
     };
     const list = toSupplierList(extraction);
+    // Los avisos por fila van marcados en la fila: el importador los muestra solo para los productos que se cargan.
     expect(list.rows).toEqual([
-      { sourceCode: "PE-AF100", description: "Freidora", costDg: 1000, vatRate: 21, publicPrice: 2500 },
+      { sourceCode: "PE-AF100", description: "Freidora", costDg: 1000, vatRate: 21, publicPrice: 2500, vatAssumed: true, repeatedPrice: true },
       { sourceCode: "", description: "Combo verano", costDg: 500, vatRate: 21, publicPrice: 0 },
     ]);
     expect(list.period).toEqual({ month: 12, year: 2026, label: "12/2026" });
-    expect(list.warnings).toEqual([
-      "Sin precio de compra en la lista (no se cargan): PE-XX.",
-      "La lista no dice el IVA; se toma 21%: PE-AF100.",
-      "Sin precio público en la lista: Combo verano.",
-      "Repetidos en la lista con otro precio (se toma el primero): PE-AF100.",
-      "Condición de la lista: Bonificación 10% por pago contado",
-    ]);
+    expect(list.warnings).toEqual([]);
+    expect(list.notes).toEqual(["Bonificación 10% por pago contado"]);
   });
 
   it("propone por descripción solo productos libres, de filas sin cruce y que existan", async () => {
