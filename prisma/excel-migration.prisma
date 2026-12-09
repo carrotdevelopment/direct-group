@@ -832,6 +832,9 @@ model ReceivedPriceList {
   // Se vacía cuando la lista se carga o se descarta.
   content         Bytes?    @map("contenido")
   status          String    @default("pendiente") @map("estado") @db.VarChar(20)
+  // Proveedores sin formato fijo: qué documento es (lista_precios, factura, …) y lo que leyó Claude.
+  kind            String?   @map("tipo") @db.VarChar(30)
+  reading         Json?     @map("lectura")
   resolvedBy      String?   @map("resuelta_por") @db.VarChar(255)
   resolvedAt      DateTime? @map("resuelta_at") @db.Timestamptz(6)
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)

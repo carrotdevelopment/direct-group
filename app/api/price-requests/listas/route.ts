@@ -1,10 +1,42 @@
 import { NextResponse } from "next/server";
 import { checkApiAccess, currentPasajeActor } from "@/server/lib/access";
-import { pendingPriceLists, resolvePriceLists } from "@/lib/supplier-lists";
-import { previewPriceLists, summarizePreview } from "@/lib/price-list-preview";
+import { autoDiscardedLists, pendingPriceLists, resolvePriceLists } from "@/lib/supplier-lists";
+import { previewPriceLists, summarizePreview, type PriceListFile } from "@/lib/price-list-preview";
+import { kindLabel, needsAiReading, type ListReading } from "@/lib/supplier-list-reader";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+type Received = Awaited<ReturnType<typeof pendingPriceLists>>[number];
+
+const readingOf = (list: Received) => (list.reading ?? null) as ListReading | null;
+
+// Estado de la lectura con Claude de cada archivo, para la pantalla.
+function readingState(list: Received) {
+  if (!needsAiReading(list.supplier, list.fileName)) return null;
+  const reading = readingOf(list);
+  if (reading?.error) return { status: "error" as const, message: reading.error };
+  if (!list.kind) return { status: "pendiente" as const };
+  const period = reading?.documentPeriod;
+  return {
+    status: "leida" as const,
+    documentSupplier: reading?.documentSupplier ?? "",
+    documentPeriod: period ? `${period.year}-${String(period.month).padStart(2, "0")}` : null,
+    rows: reading?.list?.rows.length ?? 0,
+    proposed: reading?.list?.rows.filter((row) => row.proposedCode).length ?? 0,
+  };
+}
+
+function fileFor(list: Received): PriceListFile {
+  const reading = readingOf(list);
+  return {
+    supplier: list.supplier,
+    fileName: list.fileName,
+    content: list.content!,
+    list: reading?.list,
+    warning: reading?.error ? `${list.fileName}: no se pudo leer con IA (${reading.error}).` : undefined,
+  };
+}
 
 // Listas recibidas por correo sin resolver, agrupadas por proveedor y mes, con el resumen de lo que cambiaría.
 export async function GET() {
@@ -20,15 +52,18 @@ export async function GET() {
     const { supplier, period } = lists[0];
     const [year, month] = period.split("-").map(Number);
     // Un archivo dañado no tapa a los demás: se muestra sin resumen y se puede descartar.
-    const summary = await previewPriceLists(
-      lists.filter((list) => list.content).map((list) => ({ supplier, fileName: list.fileName, content: list.content! })), month, year,
-    ).then(summarizePreview).catch(() => null);
+    // Mientras Claude no la leyó, la lista espera: leerla con el lector genérico daría un resumen engañoso.
+    const waiting = lists.some((list) => readingState(list)?.status === "pendiente");
+    const summary = waiting
+      ? null
+      : await previewPriceLists(lists.filter((list) => list.content).map(fileFor), month, year).then(summarizePreview).catch(() => null);
     result.push({
-      supplier, period, summary,
-      files: lists.map((list) => ({ id: list.id, name: list.fileName, sender: list.sender, receivedAt: list.receivedAt })),
+      supplier, period, summary, waiting,
+      files: lists.map((list) => ({ id: list.id, name: list.fileName, sender: list.sender, receivedAt: list.receivedAt, reading: readingState(list) })),
     });
   }
-  return NextResponse.json({ groups: result });
+  const discarded = (await autoDiscardedLists()).map((list) => ({ ...list, kind: kindLabel(list.kind) }));
+  return NextResponse.json({ groups: result, discarded });
 }
 
 // Vista previa de las listas elegidas para el mes indicado.
@@ -47,7 +82,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ message: "Esas listas ya se cargaron o se descartaron." }, { status: 409 });
   }
   try {
-    return NextResponse.json(await previewPriceLists(lists.map((list) => ({ supplier: list.supplier, fileName: list.fileName, content: list.content! })), month, year));
+    return NextResponse.json(await previewPriceLists(lists.map(fileFor), month, year));
   } catch {
     return NextResponse.json({ message: "No pude leer alguno de los archivos recibidos." }, { status: 422 });
   }

@@ -27,7 +27,7 @@ export function initialSelection(rows: PricePreviewRow[]) {
 function RowStatus({ row }: { row: PricePreviewRow }) {
   return (
     <div className="flex flex-col items-start gap-1">
-      {row.needsReview && <Badge tone="warning">Código parecido</Badge>}
+      {row.needsReview && <Badge tone="warning">{row.byDescription ? "Por descripción" : "Código parecido"}</Badge>}
       {row.existing
         ? samePrice(row, row.existing) ? <Badge tone="neutral">Ya cargado igual</Badge> : <Badge tone="warning">Reemplaza</Badge>
         : <Badge tone="success">Nuevo</Badge>}

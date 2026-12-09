@@ -5,7 +5,8 @@ try {
   process.loadEnvFile(".env");
 } catch {}
 
-// Lo ejecuta cron cada hora en horario laboral: deja pendientes las listas de precios que llegaron por correo.
+// Lo ejecuta cron cada hora en horario laboral: deja pendientes las listas de precios que llegaron por correo y
+// Claude lee las que no tienen formato fijo (hace falta ANTHROPIC_API_KEY en el .env).
 checkSupplierLists()
   .then((result) => {
     console.log(`[${new Date().toISOString()}]`, JSON.stringify(result));

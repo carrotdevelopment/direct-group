@@ -40,6 +40,8 @@ export type PricePreviewRow = ExcelPrice & {
   sourceCode: string;
   // El código del archivo no es igual al del producto: hay que confirmarlo.
   needsReview: boolean;
+  // Cruzado por descripción (lo propuso Claude): también hay que confirmarlo.
+  byDescription?: boolean;
   // Precio ya cargado para el mismo producto y fecha: si se confirma, se reemplaza.
   existing: PriceValues | null;
   // Último precio anterior a la fecha de la lista.
@@ -51,7 +53,7 @@ type ParsedImport = {
   message: string;
   warnings: string[];
   unmatched?: SupplierListRow[];
-  sources?: Map<string, { sourceCode: string; needsReview: boolean }>;
+  sources?: Map<string, { sourceCode: string; needsReview: boolean; byDescription?: boolean }>;
 };
 
 export type PriceImportPreview = {
@@ -306,10 +308,11 @@ function parseSupplierList(input: ImportInput, format: SupplierPriceFormat, allP
 // Cruza las filas de una lista con los productos del proveedor y arma los precios (y los avisos).
 function matchSupplierList(input: ImportInput, list: SupplierList, allProducts: ExcelProduct[], markup?: number): ParsedImport {
   const products = productsForSupplier(input.supplier, allProducts);
-  const byCode = new Map(products.map((product) => [product.code, product]));
+  const productByCode = new Map(products.map((product) => [product.code, product]));
   const matches = list.rows.map((row) => {
-    const proposed = row.proposedCode ? byCode.get(row.proposedCode) : undefined;
-    return { row, match: matchSupplierCode(row.sourceCode, products) ?? (proposed ? { product: proposed, exact: false } : null) };
+    const proposed = row.proposedCode ? productByCode.get(row.proposedCode) : undefined;
+    const byCode = matchSupplierCode(row.sourceCode, products);
+    return { row, match: byCode ?? (proposed ? { product: proposed, exact: false } : null), byDescription: !byCode && Boolean(proposed) };
   });
   // Primero los códigos iguales: un parecido nunca ocupa el lugar de un producto que ya está en la lista.
   const taken = new Set<string>();
@@ -324,14 +327,14 @@ function matchSupplierList(input: ImportInput, list: SupplierList, allProducts: 
   const sources: ParsedImport["sources"] = new Map();
   const unmatched: SupplierListRow[] = [];
   const prices: ExcelPrice[] = [];
-  for (const { row, match } of matches) {
+  for (const { row, match, byDescription } of matches) {
     if (!match || !chosen.has(row)) {
       unmatched.push(row);
       continue;
     }
     const price = rowToPrice(input, match.product, prices.length, row);
     prices.push(price);
-    sources.set(price.id, { sourceCode: row.sourceCode || row.description, needsReview: !match.exact });
+    sources.set(price.id, { sourceCode: row.sourceCode || row.description, needsReview: !match.exact, byDescription });
   }
 
   const warnings = [...list.warnings];
@@ -654,6 +657,7 @@ export async function previewPriceImport(
         fixedMarkup: supplierPriceFormat(price.supplier)?.markup ?? null,
         sourceCode: source?.sourceCode ?? price.uniqueCode,
         needsReview: source?.needsReview ?? false,
+        byDescription: source?.byDescription ?? false,
         existing: existing ? priceValues(existing) : null,
         previous: previous ? priceValues(previous) : null,
       };

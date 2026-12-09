@@ -3,7 +3,7 @@ import { excelPostgres } from "@/lib/excel-postgres-client-core";
 import { splitEmails } from "@/lib/email-list";
 import { getInboxAttachment, getInboxThread, listInbox, type InboxMessage } from "@/lib/mail-inbox";
 import { buildPriceRequestMail, periodOf, supplierMailTemplates } from "@/lib/supplier-mail";
-import { supplierPriceFormat } from "@/lib/supplier-price-list";
+import { acceptsAttachment, needsAiReading, readReceivedList } from "@/lib/supplier-list-reader";
 import type { SupplierMailTemplates } from "@/lib/org-settings";
 
 // Listas de precios que llegan a la casilla de proveedores: quedan pendientes con su vista previa y los
@@ -14,7 +14,6 @@ const MAX_PAGES = 4;
 const DAY = 86_400_000;
 
 const isOwn = (from: string) => from.toLowerCase().replace(/[<>\s]+$/, "").endsWith(`@${OWN_DOMAIN}`);
-const isExcel = (name: string) => /\.(xlsx|xlsm|xls)$/i.test(name);
 const words = (value: string) => ` ${value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()} `;
 
 export function mentionsSupplier(value: string, supplier: string) {
@@ -60,7 +59,7 @@ export async function findSupplierLists(contacts: Contact[], now: Date, template
     const received = new Date(message.date);
     if (Number.isNaN(received.getTime()) || received < since) return;
     for (const attachment of message.attachments) {
-      if (!isExcel(attachment.name) || !accept(attachment.name)) continue;
+      if (!acceptsAttachment(attachment.name) || !accept(attachment.name)) continue;
       found.set(`${contact.supplier}:${message.id}:${attachment.index}`, {
         supplier: contact.supplier, since, period: periodFor(received), message, index: attachment.index, name: attachment.name,
       });
@@ -100,11 +99,11 @@ export async function findSupplierLists(contacts: Contact[], now: Date, template
   return [...found.values()].sort((left, right) => left.message.date.localeCompare(right.message.date));
 }
 
-// Busca listas nuevas de los proveedores con formato preparado y las deja pendientes. Cada adjunto se guarda una
-// sola vez; si llega de nuevo el mismo archivo para el mismo mes, queda como repetido.
+// Busca listas nuevas (PDF o Excel) de todos los proveedores con contacto activo y las deja pendientes. Cada adjunto se
+// guarda una sola vez; si llega de nuevo el mismo archivo para el mismo mes, queda como repetido. Después Claude lee
+// las que no tienen formato fijo.
 export async function checkSupplierLists(now = new Date()) {
-  const all = await excelPostgres.supplierMailContact.findMany({ where: { active: true }, orderBy: { supplier: "asc" } });
-  const contacts = all.filter((contact) => supplierPriceFormat(contact.supplier));
+  const contacts = await excelPostgres.supplierMailContact.findMany({ where: { active: true }, orderBy: { supplier: "asc" } });
   const found = await findSupplierLists(contacts, now, await supplierMailTemplates());
   let created = 0;
   const errors: string[] = [];
@@ -128,7 +127,52 @@ export async function checkSupplierLists(now = new Date()) {
       errors.push(`${item.supplier} (${item.name}): ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  return { suppliers: contacts.length, created, errors };
+  const read = await readPendingLists();
+  return { suppliers: contacts.length, created, ...read, errors: [...errors, ...read.errors] };
+}
+
+// Tope por corrida: lo que no entra se lee en la siguiente.
+const READ_LIMIT = 15;
+
+// Lee con Claude las listas pendientes que todavía no se leyeron. Lo que no es una lista de precios (facturas,
+// legajos, catálogos sin precios) se descarta solo y queda a la vista en la pantalla de Precios. Si la lectura falla
+// queda pendiente con el error, sin reintentar (cada lectura se paga).
+export async function readPendingLists(limit = READ_LIMIT) {
+  const pending = await excelPostgres.receivedPriceList.findMany({
+    where: { status: "pendiente", kind: null, content: { not: null } },
+    orderBy: { receivedAt: "asc" },
+  });
+  let read = 0;
+  let discarded = 0;
+  const errors: string[] = [];
+  for (const list of pending.filter((item) => needsAiReading(item.supplier, item.fileName)).slice(0, limit)) {
+    try {
+      const { kind, reading } = await readReceivedList(list.supplier, list.fileName, list.content!);
+      const isList = kind === "lista_precios";
+      await excelPostgres.receivedPriceList.update({
+        where: { id: list.id },
+        data: isList
+          ? { kind, reading }
+          : { kind, reading, status: "descartada", resolvedBy: "Lector automático", resolvedAt: new Date(), content: null },
+      });
+      read += 1;
+      if (!isList) discarded += 1;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      await excelPostgres.receivedPriceList.update({ where: { id: list.id }, data: { kind: "error", reading: { error: message.slice(0, 500) } } });
+      errors.push(`${list.supplier} (${list.fileName}): ${message}`);
+    }
+  }
+  return { read, discarded, errors };
+}
+
+// Lo que el lector descartó solo en los últimos días, para que se vea y no se pierda una lista mal clasificada.
+export function autoDiscardedLists(days = 30) {
+  return excelPostgres.receivedPriceList.findMany({
+    where: { status: "descartada", resolvedBy: "Lector automático", resolvedAt: { gte: new Date(Date.now() - days * DAY) } },
+    select: { id: true, supplier: true, fileName: true, sender: true, receivedAt: true, kind: true },
+    orderBy: { receivedAt: "desc" },
+  });
 }
 
 export function pendingPriceLists() {
