@@ -8,7 +8,7 @@ import { useSession, signOut } from "next-auth/react";
 import {
   ArrowDownToLine, ArrowUpFromLine, Boxes, Calculator,
   CircleDollarSign, ClipboardList, FileKey2, FileSpreadsheet,
-  Mail, Menu, PackageSearch, PanelLeftClose, PanelLeftOpen, Settings, ShieldCheck, Truck, Users, Warehouse, X,
+  Mail, Menu, MessageSquareWarning, PackageSearch, PanelLeftClose, PanelLeftOpen, Settings, ShieldCheck, Truck, Users, Warehouse, X,
 } from "lucide-react";
 import { hasModule, pageModule } from "@/lib/module-access";
 import { cn } from "@/lib/utils";
@@ -38,6 +38,7 @@ const navigation: NavGroup[] = [
   ]},
   { label: "Comunicación", items: [
     { label: "Correos", href: "/correos", icon: Mail },
+    { label: "Reclamos", href: "/reclamos", icon: MessageSquareWarning },
   ]},
   { label: "Entidades", items: [
     { label: "Clientes", href: "/clientes", icon: Users },

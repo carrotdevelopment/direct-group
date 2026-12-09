@@ -54,3 +54,9 @@ export async function currentPasajeActor() {
     seesAll: user?.role === "ADMIN" || !!user?.moduleAccess?.includes(PASAJES_ALL),
   };
 }
+
+// Nombre con el que se firma lo que hace el usuario (historiales y auditoría).
+export async function currentUserName() {
+  const user = (await auth())?.user;
+  return user?.name || user?.email || "desconocido";
+}
