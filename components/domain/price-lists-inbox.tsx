@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { FileText, Inbox, Search, Sparkles, Trash2 } from "lucide-react";
+import { ChevronDown, FileText, Search, Sparkles, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { ListVerdict, PreviewSummary } from "@/lib/price-list-verdict";
@@ -138,6 +138,8 @@ export function PriceListsInbox({
   onReview: (group: ReceivedListGroup) => void;
   onDiscard: (group: ReceivedListGroup) => void;
 }) {
+  // Plegada como "Proveedores y destinatarios": arriba queda el resumen.
+  const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<Filter>("revisar");
   const [query, setQuery] = useState("");
   const [month, setMonth] = useState("");
@@ -167,14 +169,26 @@ export function PriceListsInbox({
 
   return (
     <section className="card mb-5 overflow-hidden">
-      <div className="flex flex-col gap-1 border-b border-[#dbe4ef] bg-[#edf4fc] px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-2">
-          <Inbox size={16} className="text-[#0b5bbb]" />
-          <h2 className="text-sm font-black text-[#10233f]">Listas recibidas por correo</h2>
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        className={`flex w-full items-center gap-3 bg-[#edf4fc] px-5 py-3 text-left ${open ? "border-b border-[#dbe4ef]" : ""}`}
+      >
+        <ChevronDown size={18} className={`shrink-0 text-[#0b5bbb] transition ${open ? "" : "-rotate-90"}`} />
+        <div className="min-w-0">
+          <div className="eyebrow">Correo de proveedores</div>
+          <h2 className="mt-0.5 text-sm font-black text-[#10233f]">Listas recibidas por correo</h2>
+          <p className="mt-0.5 text-[11px] font-semibold text-[#5a6a82]">
+            {counts.revisar} para revisar · {counts.sin_cambios} sin cambios
+            {counts.esperando > 0 && ` · ${counts.esperando} esperando lectura`} · se revisa cada hora, de 8 a 19
+            {!open && " · tocá para ver las listas"}
+          </p>
         </div>
-        <span className="text-[11px] font-semibold text-[#5a6a82]">Se revisa el correo cada hora, de 8 a 19, de lunes a viernes.</span>
-      </div>
+      </button>
 
+      {open && (
+      <>
       <div className="space-y-2 border-b border-[#e7edf4] px-5 py-3">
         <div className="flex flex-wrap gap-1.5" role="tablist">
           {FILTERS.map((item) => (
@@ -283,6 +297,8 @@ export function PriceListsInbox({
             </li>
           ))}
         </ul>
+      )}
+      </>
       )}
     </section>
   );
