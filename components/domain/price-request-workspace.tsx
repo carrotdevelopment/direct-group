@@ -182,6 +182,7 @@ export function PriceRequestWorkspace() {
   // Listas recibidas por correo: las pendientes y las que se están revisando.
   const [receivedLists, setReceivedLists] = useState<ReceivedListGroup[]>([]);
   const [listHistory, setListHistory] = useState<ResolvedList[]>([]);
+  const [receivedLoaded, setReceivedLoaded] = useState(false);
   const [reviewing, setReviewing] = useState<ReceivedListGroup | null>(null);
   const importSection = useRef<HTMLElement>(null);
   const [importWarnings, setImportWarnings] = useState<string[]>([]);
@@ -307,6 +308,8 @@ export function PriceRequestWorkspace() {
       setListHistory(data.history ?? []);
     } catch {
       // Sin la bandeja se puede seguir cargando por archivo.
+    } finally {
+      setReceivedLoaded(true);
     }
   }
 
@@ -771,6 +774,7 @@ export function PriceRequestWorkspace() {
       <PriceListsInbox
         groups={receivedLists}
         history={listHistory}
+        loaded={receivedLoaded}
         busy={importProcessing || importSaving}
         onReview={(group) => void reviewReceivedLists(group)}
         onDiscard={(group) => void discardReceivedLists(group)}

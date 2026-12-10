@@ -128,12 +128,15 @@ const fileUrl = (id: string) => `/api/price-requests/listas?archivo=${id}`;
 export function PriceListsInbox({
   groups,
   history = [],
+  loaded = true,
   busy,
   onReview,
   onDiscard,
 }: {
   groups: ReceivedListGroup[];
   history?: ResolvedList[];
+  // Mientras no llegaron las listas, la sección se muestra igual (con "Cargando…") para que la página no salte.
+  loaded?: boolean;
   busy: boolean;
   onReview: (group: ReceivedListGroup) => void;
   onDiscard: (group: ReceivedListGroup) => void;
@@ -161,7 +164,6 @@ export function PriceListsInbox({
     descartadas: resolved.filter((lists) => lists[0].status === "descartada").length,
   };
 
-  if (!groups.length && !history.length) return null;
   const shownPending = pending.filter((group) => filterOf(group) === filter);
   const shownHistory = resolved.filter((lists) => (filter === "cargadas" ? lists[0].status === "cargada" : filter === "descartadas" && lists[0].status === "descartada"));
   const isHistory = filter === "cargadas" || filter === "descartadas";
@@ -180,8 +182,15 @@ export function PriceListsInbox({
           <div className="eyebrow">Correo de proveedores</div>
           <h2 className="mt-0.5 text-sm font-black text-[#10233f]">Listas recibidas por correo</h2>
           <p className="mt-0.5 text-[11px] font-semibold text-[#5a6a82]">
-            {counts.revisar} para revisar · {counts.sin_cambios} sin cambios
-            {counts.esperando > 0 && ` · ${counts.esperando} esperando lectura`} · se revisa cada hora, de 8 a 19
+            {loaded ? (
+              <>
+                {counts.revisar} para revisar · {counts.sin_cambios} sin cambios
+                {counts.esperando > 0 && ` · ${counts.esperando} esperando lectura`}
+              </>
+            ) : (
+              "Buscando listas…"
+            )}
+            {" · se revisa cada hora, de 8 a 19"}
             {!open && " · tocá para ver las listas"}
           </p>
         </div>
@@ -229,7 +238,9 @@ export function PriceListsInbox({
         <p className="text-[11px] text-[#5a6a82]">{FILTERS.find((item) => item.key === filter)?.help}</p>
       </div>
 
-      {empty && <div className="px-5 py-6 text-center text-[12px] text-[#8a99ad]">No hay listas en esta vista.</div>}
+      {empty && (
+        <div className="px-5 py-6 text-center text-[12px] text-[#8a99ad]">{loaded ? "No hay listas en esta vista." : "Cargando las listas recibidas…"}</div>
+      )}
 
       {!isHistory && shownPending.length > 0 && (
         <ul className="divide-y divide-[#e7edf4]">
