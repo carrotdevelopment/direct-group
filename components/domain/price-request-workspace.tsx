@@ -768,6 +768,14 @@ export function PriceRequestWorkspace() {
     <>
       <PageHeader title="Solicitudes y base de precios" />
 
+      <PriceListsInbox
+        groups={receivedLists}
+        history={listHistory}
+        busy={importProcessing || importSaving}
+        onReview={(group) => void reviewReceivedLists(group)}
+        onDiscard={(group) => void discardReceivedLists(group)}
+      />
+
       <section className="card mb-5 overflow-hidden">
         <div className="flex flex-col gap-3 bg-[#edf4fc] px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
           <button
@@ -993,14 +1001,6 @@ export function PriceRequestWorkspace() {
         </>
         )}
       </section>
-
-      <PriceListsInbox
-        groups={receivedLists}
-        history={listHistory}
-        busy={importProcessing || importSaving}
-        onReview={(group) => void reviewReceivedLists(group)}
-        onDiscard={(group) => void discardReceivedLists(group)}
-      />
 
       <section ref={importSection} className="card relative z-10 mb-5 overflow-visible">
         <div className="flex flex-col gap-3 border-b border-[#dbe4ef] bg-[#f8fafd] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
