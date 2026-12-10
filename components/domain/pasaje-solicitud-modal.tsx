@@ -6,10 +6,12 @@ import { Button } from "@/components/ui/button";
 import { BatchDownloads, type PasajeBatch } from "@/components/domain/pasaje-batches";
 import { readDraft, saveDraft } from "@/lib/browser-draft";
 import { REQUEST_HEADER } from "@/lib/pasaje-export";
+import { defaultPasajeDay } from "@/lib/pasaje-request-day";
 import {
   autofillGridRow,
   GRID_SIDES,
   gridCodeOptions,
+  gridDateProblem,
   gridDestinationShippers,
   gridProductMismatch,
   gridShipperKey,
@@ -42,14 +44,10 @@ const COLUMNS = [
   { label: "Cant.", width: "w-[56px]", placeholder: "" },
 ];
 
-// Fecha de hoy (Argentina) como dd/mm/aaaa: se sugiere en gris en la columna Fecha, que vacía toma la de hoy.
-function todayPlaceholder() {
-  return new Intl.DateTimeFormat("es-AR", {
-    timeZone: "America/Argentina/Buenos_Aires",
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  }).format(new Date());
+// Fecha propuesta como dd/mm/aaaa: hoy si es martes o jueves, si no el próximo (los pasajes se suben a Urbano
+// esos días). Se sugiere en gris en la columna Fecha, que vacía toma esta.
+function proposedDate() {
+  return defaultPasajeDay().split("-").reverse().join("/");
 }
 
 type GridRow = string[];
@@ -63,12 +61,6 @@ const stockKey = (client: string, code: string) => `${client}|${code}`;
 const emptyRow = (): GridRow => COLUMNS.map(() => "");
 const blankGrid = (n = 8) => Array.from({ length: n }, emptyRow);
 const filled = (row: GridRow) => row.some((cell, index) => index > 0 && cell.trim());
-
-function today() {
-  const parts = new Intl.DateTimeFormat("es-AR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "America/Argentina/Buenos_Aires" }).formatToParts(new Date());
-  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
-  return `${get("day")}/${get("month")}/${get("year")}`;
-}
 
 function formatDate(iso: string | null) {
   if (!iso) return "—";
@@ -228,6 +220,7 @@ export function PasajeSolicitudModal({
   // Aviso en la celda: shipper que no está en la tabla, código que no es de los clientes del shipper, SKU nuevo
   // que no es el mismo producto o cantidad mayor al stock disponible del origen.
   function cellWarning(row: GridRow, col: number) {
+    if (col === 0) return gridDateProblem(row[0]);
     if (col === SIDES[0].quantity) {
       const info = originStock(row);
       if (!info || info.requested <= info.stock.available) return "";
@@ -314,7 +307,7 @@ export function PasajeSolicitudModal({
   // Filas completas de la grilla leídas igual que el Excel de la solicitud, con su fila de títulos. Sin fecha
   // se toma la de hoy.
   function gridRows() {
-    const used = grid.filter(filled).map((row) => (row[0].trim() ? row : [today(), ...row.slice(1)]));
+    const used = grid.filter(filled).map((row) => (row[0].trim() ? row : [proposedDate(), ...row.slice(1)]));
     return used.length ? parseSolicitudSheet([REQUEST_HEADER, ...used], 0) : [];
   }
 
@@ -392,7 +385,7 @@ export function PasajeSolicitudModal({
                 {fileName ? `Cambiar archivo (${fileName})` : "Subir el Excel de la solicitud"}
                 <input type="file" accept=".xls,.xlsx,.xlsm" className="sr-only" onChange={onFile} />
               </label>
-              <span className="text-[11px] font-semibold text-[#5a6a82]">Lo que escribís queda guardado aunque cierres. Sin fecha se toma la de hoy. Si una cantidad queda vacía se usa la otra. Con el SH cargado, el SKU ofrece los códigos de ese shipper; el SKU nuevo, solo los del mismo producto. Se completan descripción y cantidad destino, y abajo de la cantidad se ve el stock disponible.</span>
+              <span className="text-[11px] font-semibold text-[#5a6a82]">Lo que escribís queda guardado aunque cierres. Los pasajes salen martes o jueves: sin fecha se toma el próximo (hoy, si es uno de esos días). Si una cantidad queda vacía se usa la otra. Con el SH cargado, el SKU ofrece los códigos de ese shipper; el SKU nuevo, solo los del mismo producto. Se completan descripción y cantidad destino, y abajo de la cantidad se ve el stock disponible.</span>
             </div>
             <div className="mt-3 min-h-0 flex-1 overflow-auto rounded-xl border border-[#e1e8f1]">
               <table className="w-full min-w-[1080px] table-fixed text-left text-[11px]">
@@ -420,7 +413,7 @@ export function PasajeSolicitudModal({
                             title={warning || undefined}
                             aria-invalid={warning ? true : undefined}
                             inputMode={col === 4 || col === 8 ? "numeric" : undefined}
-                            placeholder={col === 0 ? todayPlaceholder() : rowIndex === 0 ? COLUMNS[col].placeholder : ""}
+                            placeholder={col === 0 ? proposedDate() : rowIndex === 0 ? COLUMNS[col].placeholder : ""}
                             onChange={(event) => editCell(rowIndex, col, event.target.value)}
                             onPaste={(event) => {
                               const text = event.clipboardData.getData("text");

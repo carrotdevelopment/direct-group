@@ -5,6 +5,7 @@ import { invalidateIncomeGroups } from "@/lib/postgres-operation-db";
 import { tangoPasajeOperations, tangoWindowStart } from "@/lib/pasaje-tango-match";
 import { availableStockForCodes } from "@/lib/pasaje-stock-db";
 import { allowsSameClientPasaje } from "@/lib/pasaje-same-client";
+import { defaultPasajeDay } from "@/lib/pasaje-request-day";
 import { canApprovePasaje, canCancelPasaje, canReceivePasaje, canSeePasaje, type PasajeActor } from "@/lib/module-access";
 
 export class PasajeAjusteError extends Error {
@@ -230,11 +231,12 @@ export async function createPasaje(input: PasajeInput, actor: PasajeActor) {
   const available = (await availableStockForCodes(data.fromClient, [data.fromClientCode])).get(normalizeCode(data.fromClientCode))?.available ?? 0;
   const warning = data.quantity > available ? `Se pidieron ${data.quantity} con ${available} disponibles en stock.` : null;
   const [fromShipper, toShipper] = await Promise.all([shipperForClient(data.fromClient), shipperForClient(data.toClient)]);
-  const today = argentinaDay(new Date());
+  // Sale con fecha de martes o jueves, los días en que se suben a Urbano: hoy si es uno de esos, si no el próximo.
+  const requestDate = new Date(`${defaultPasajeDay()}T00:00:00.000Z`);
   const pasaje = await excelPostgres.$transaction(async (tx) => {
-    const batch = await tx.pasajeBatch.create({ data: { requestDate: today, createdBy: actor.name } });
+    const batch = await tx.pasajeBatch.create({ data: { requestDate, createdBy: actor.name } });
     return createPasajeWithMovements(tx, {
-      ...data, warning, batchId: batch.id, requestDate: today, fromShipper, toShipper,
+      ...data, warning, batchId: batch.id, requestDate, fromShipper, toShipper,
       fromDescription: data.product, toDescription: data.product,
     });
   });

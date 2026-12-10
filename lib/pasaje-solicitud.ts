@@ -10,6 +10,7 @@
 // mismo cliente (con otro código cliente) es un pasaje común.
 
 import { allowsSameClientPasaje } from "@/lib/pasaje-same-client";
+import { pasajeDayProblem } from "@/lib/pasaje-request-day";
 
 export type SolicitudRow = {
   row: number;
@@ -145,20 +146,29 @@ function resolveSide(
   return { client: chosen.client, uniqueCode: chosen.uniqueCode };
 }
 
-// Fecha de solicitud razonable: un error de tipeo ("01-12-200126") la mandaba al 2001 y el pasaje no salía en
+// Fecha de solicitud razonable y de martes o jueves: un error de tipeo ("01-12-200126") la mandaba al 2001 y el pasaje no salía en
 // la exportación por fechas para Urbano.
 export const REQUEST_DATE_MAX_DAYS_BACK = 90;
 export const REQUEST_DATE_MAX_DAYS_AHEAD = 30;
 export function requestDateProblem(requestDate: string | null, today = new Date()) {
-  if (!requestDate) return null;
+  // La pantalla completa la fecha vacía con el próximo martes o jueves: si llega sin fecha es que no se entendió.
+  if (!requestDate) return "Falta la fecha de solicitud o no se entiende: escribila como dd/mm/aaaa.";
   const day = Date.parse(`${requestDate}T12:00:00Z`);
   const now = Date.parse(`${today.toISOString().slice(0, 10)}T12:00:00Z`);
-  const days = Math.round((day - now) / 86_400_000);
   const [year, month, date] = requestDate.split("-");
   const shown = `${date}/${month}/${year}`;
+  if (Number.isNaN(day) || new Date(day).toISOString().slice(0, 10) !== requestDate) return `La fecha de solicitud ${shown} no es una fecha válida.`;
+  const days = Math.round((day - now) / 86_400_000);
   if (days < -REQUEST_DATE_MAX_DAYS_BACK) return `La fecha de solicitud ${shown} es de hace más de ${REQUEST_DATE_MAX_DAYS_BACK} días: revisala.`;
   if (days > REQUEST_DATE_MAX_DAYS_AHEAD) return `La fecha de solicitud ${shown} es de más de ${REQUEST_DATE_MAX_DAYS_AHEAD} días en el futuro: revisala.`;
-  return null;
+  // Los pasajes salen los martes y los jueves, que es cuando se suben a Urbano.
+  return pasajeDayProblem(requestDate);
+}
+
+// Aviso de la celda Fecha de la grilla, con lo que escribió la persona (vacía no avisa: toma la propuesta).
+export function gridDateProblem(value: string, today = new Date()) {
+  if (!value.trim()) return "";
+  return requestDateProblem(isoDate(value), today) ?? "";
 }
 
 export function resolveSolicitud(rows: SolicitudRow[], codeList: ClientCodeRecord[], shipperList: ShipperRecord[], today = new Date()): ResolvedRow[] {

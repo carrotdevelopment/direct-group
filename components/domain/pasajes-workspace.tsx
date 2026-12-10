@@ -7,6 +7,7 @@ import { readDraft, saveDraft } from "@/lib/browser-draft";
 import { allowsSameClientPasaje } from "@/lib/pasaje-same-client";
 import { PasajeSolicitudModal } from "@/components/domain/pasaje-solicitud-modal";
 import { PasajeBatchesSection, PasajeRangeExport, type PasajeBatch } from "@/components/domain/pasaje-batches";
+import { defaultPasajeDay, pasajeDayLabel } from "@/lib/pasaje-request-day";
 
 type Mapping = { client: string; clientCode: string; uniqueCode: string; active: boolean };
 type ProductLookup = { code: string; name: string };
@@ -1051,6 +1052,9 @@ function PasajeModal({
           Elegí el cliente y el SKU origen: del otro lado solo aparecen los clientes y SKU nuevos del mismo producto. Queda
           esperando la aprobación de la encargada del origen: ahí egresa y se crea el ingreso pendiente en el destino, que se
           confirma cuando Urbano informa la recepción.
+        </p>
+        <p className="mt-2 text-xs font-bold text-[#1f3a5f]">
+          Sale con fecha de solicitud {pasajeDayLabel(defaultPasajeDay())}: los pasajes se suben a Urbano los martes y los jueves.
         </p>
         <div className="mt-5 space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
