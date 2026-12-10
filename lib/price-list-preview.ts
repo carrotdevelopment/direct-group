@@ -1,5 +1,6 @@
 import { previewPriceImport, type PriceImportPreview, type PricePreviewRow } from "@/lib/price-importer";
 import type { SupplierList } from "@/lib/supplier-price-list";
+import type { PreviewSummary } from "@/lib/price-list-verdict";
 
 // list: lo que leyó Claude (si no está, se lee el archivo). warning: aviso del archivo (por ejemplo, si no se pudo leer).
 export type PriceListFile = { supplier: string; fileName: string; content: Uint8Array; list?: SupplierList; warning?: string };
@@ -11,7 +12,7 @@ export const samePriceValues = (row: PricePreviewRow, other: { costDg: number; v
 export async function previewPriceLists(lists: PriceListFile[], month: number, year: number): Promise<PriceImportPreview> {
   const prices = new Map<string, PricePreviewRow>();
   const repeated = new Set<string>();
-  const result: PriceImportPreview = { prices: [], message: "", warnings: [], notes: [], unmatched: [] };
+  const result: PriceImportPreview = { prices: [], message: "", warnings: [], notes: [], unmatched: [], periods: [], wideChange: null };
   const messages: string[] = [];
   for (const list of lists) {
     const preview = await previewPriceImport({ supplier: list.supplier, month, year, fileName: list.fileName, buffer: Buffer.from(list.content), list: list.list });
@@ -20,6 +21,8 @@ export async function previewPriceLists(lists: PriceListFile[], month: number, y
     result.warnings.push(...preview.warnings.filter((warning) => !result.warnings.includes(warning)));
     result.notes.push(...preview.notes.map((note) => (lists.length > 1 ? `${list.fileName}: ${note}` : note)));
     result.unmatched.push(...preview.unmatched);
+    for (const period of preview.periods ?? []) if (!result.periods!.includes(period)) result.periods!.push(period);
+    if (preview.wideChange != null && Math.abs(preview.wideChange) > Math.abs(result.wideChange ?? 0)) result.wideChange = preview.wideChange;
     for (const row of preview.prices) {
       const key = row.uniqueCode.toLowerCase();
       const earlier = prices.get(key);
@@ -31,11 +34,19 @@ export async function previewPriceLists(lists: PriceListFile[], month: number, y
   return { ...result, prices: [...prices.values()], message: messages.join(" ") };
 }
 
-export function summarizePreview({ prices, unmatched }: PriceImportPreview) {
-  return {
-    created: prices.filter((row) => !row.existing).length,
-    changed: prices.filter((row) => row.existing && !samePriceValues(row, row.existing)).length,
-    same: prices.filter((row) => row.existing && samePriceValues(row, row.existing)).length,
-    unmatched: unmatched.length,
-  };
+// Compara cada precio de la lista con el último cargado de ese producto (del mismo mes o anterior): si es igual,
+// no hay nada que actualizar aunque todavía no esté cargado para este mes.
+export function summarizePreview({ prices, unmatched }: PriceImportPreview): PreviewSummary {
+  const summary: PreviewSummary = { created: 0, changed: 0, same: 0, unmatched: unmatched.length, up: 0, down: 0 };
+  for (const row of prices) {
+    const last = row.existing ?? row.previous;
+    if (!last) summary.created += 1;
+    else if (samePriceValues(row, last)) summary.same += 1;
+    else {
+      summary.changed += 1;
+      if (row.costDg > last.costDg + 0.01) summary.up = (summary.up ?? 0) + 1;
+      else if (row.costDg < last.costDg - 0.01) summary.down = (summary.down ?? 0) + 1;
+    }
+  }
+  return summary;
 }

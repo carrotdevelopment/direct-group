@@ -128,6 +128,7 @@ export async function checkSupplierLists(now = new Date()) {
     }
   }
   const read = await readPendingLists();
+  await purgeOldFiles(now);
   return { suppliers: contacts.length, created, ...read, errors: [...errors, ...read.errors] };
 }
 
@@ -167,23 +168,46 @@ export async function readPendingLists(limit = READ_LIMIT) {
   return { read, discarded, errors };
 }
 
-// Lo que el lector descartó solo en los últimos días, para que se vea y no se pierda una lista mal clasificada.
-export function autoDiscardedLists(days = 30) {
-  return excelPostgres.receivedPriceList.findMany({
-    where: { status: "descartada", resolvedBy: "Lector automático", resolvedAt: { gte: new Date(Date.now() - days * DAY) } },
-    select: { id: true, supplier: true, fileName: true, sender: true, receivedAt: true, kind: true },
-    orderBy: { receivedAt: "desc" },
+// Cuánto se guarda el archivo de una lista ya cargada o descartada (y cuánto se muestra en el historial).
+export const HISTORY_DAYS = 90;
+
+// Pasados los 90 días se borra el archivo; el registro (quién, cuándo, cuántos precios) queda.
+export async function purgeOldFiles(now = new Date()) {
+  const result = await excelPostgres.receivedPriceList.updateMany({
+    where: { status: { in: ["cargada", "descartada"] }, resolvedAt: { lt: new Date(now.getTime() - HISTORY_DAYS * DAY) }, content: { not: null } },
+    data: { content: null },
   });
+  return result.count;
+}
+
+// Listas ya cargadas o descartadas (a mano o por el lector) en los últimos 90 días, sin el archivo.
+export async function resolvedPriceLists(days = HISTORY_DAYS) {
+  const where = { status: { in: ["cargada", "descartada"] }, resolvedAt: { gte: new Date(Date.now() - days * DAY) } };
+  const [lists, withFile] = await Promise.all([
+    excelPostgres.receivedPriceList.findMany({
+      where,
+      select: { id: true, supplier: true, period: true, fileName: true, sender: true, receivedAt: true, status: true, kind: true, resolvedBy: true, resolvedAt: true, loadedCount: true },
+      orderBy: [{ resolvedAt: "desc" }, { supplier: "asc" }],
+    }),
+    excelPostgres.receivedPriceList.findMany({ where: { ...where, content: { not: null } }, select: { id: true } }),
+  ]);
+  const files = new Set(withFile.map((list) => list.id));
+  return lists.map((list) => ({ ...list, hasFile: files.has(list.id) }));
+}
+
+export function receivedListFile(id: string) {
+  return excelPostgres.receivedPriceList.findUnique({ where: { id }, select: { fileName: true, content: true } });
 }
 
 export function pendingPriceLists() {
   return excelPostgres.receivedPriceList.findMany({ where: { status: "pendiente" }, orderBy: [{ supplier: "asc" }, { period: "desc" }, { receivedAt: "asc" }] });
 }
 
-export async function resolvePriceLists(ids: string[], status: "cargada" | "descartada", by: string) {
+// El archivo queda guardado (se borra a los 90 días) para poder abrirlo desde el historial.
+export async function resolvePriceLists(ids: string[], status: "cargada" | "descartada", by: string, loadedCount?: number) {
   const result = await excelPostgres.receivedPriceList.updateMany({
     where: { id: { in: ids }, status: "pendiente" },
-    data: { status, resolvedBy: by.slice(0, 255), resolvedAt: new Date(), content: null },
+    data: { status, resolvedBy: by.slice(0, 255), resolvedAt: new Date(), loadedCount: status === "cargada" ? loadedCount ?? null : null },
   });
   return result.count;
 }

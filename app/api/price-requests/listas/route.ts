@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { checkApiAccess, currentPasajeActor } from "@/server/lib/access";
-import { autoDiscardedLists, pendingPriceLists, resolvePriceLists } from "@/lib/supplier-lists";
+import { pendingPriceLists, receivedListFile, resolvedPriceLists, resolvePriceLists } from "@/lib/supplier-lists";
 import { previewPriceLists, summarizePreview, type PriceListFile } from "@/lib/price-list-preview";
+import { listVerdict } from "@/lib/price-list-verdict";
 import { kindLabel, needsAiReading, type ListReading } from "@/lib/supplier-list-reader";
 
 export const runtime = "nodejs";
@@ -38,10 +39,24 @@ function fileFor(list: Received): PriceListFile {
   };
 }
 
-// Listas recibidas por correo sin resolver, agrupadas por proveedor y mes, con el resumen de lo que cambiaría.
-export async function GET() {
+// Abre el archivo de una lista recibida (se guarda hasta 90 días después de cargarla o descartarla).
+async function fileResponse(id: string) {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ message: "Lista inválida." }, { status: 400 });
+  const list = await receivedListFile(id);
+  if (!list?.content) return NextResponse.json({ message: "El archivo ya no está guardado." }, { status: 404 });
+  const type = list.fileName.toLowerCase().endsWith(".pdf") ? "application/pdf" : "application/octet-stream";
+  return new NextResponse(Buffer.from(list.content), {
+    headers: { "Content-Type": type, "Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(list.fileName)}` },
+  });
+}
+
+// Listas recibidas por correo: las pendientes, agrupadas por proveedor y mes con qué hay que hacer con cada grupo,
+// y el historial de los últimos 90 días (cargadas y descartadas, a mano o por el lector).
+export async function GET(request: Request) {
   const denied = await checkApiAccess(["precios"], false);
   if (denied) return denied;
+  const fileId = new URL(request.url).searchParams.get("archivo");
+  if (fileId) return fileResponse(fileId);
   const groups = new Map<string, Awaited<ReturnType<typeof pendingPriceLists>>>();
   for (const list of await pendingPriceLists()) {
     const key = `${list.supplier}|${list.period}`;
@@ -54,16 +69,26 @@ export async function GET() {
     // Un archivo dañado no tapa a los demás: se muestra sin resumen y se puede descartar.
     // Mientras Claude no la leyó, la lista espera: leerla con el lector genérico daría un resumen engañoso.
     const waiting = lists.some((list) => readingState(list)?.status === "pendiente");
-    const summary = waiting
+    const preview = waiting ? null : await previewPriceLists(lists.filter((list) => list.content).map(fileFor), month, year).catch(() => null);
+    const summary = preview ? summarizePreview(preview) : null;
+    const verdict = waiting
       ? null
-      : await previewPriceLists(lists.filter((list) => list.content).map(fileFor), month, year).then(summarizePreview).catch(() => null);
+      : listVerdict(summary, {
+          period,
+          documentPeriods: preview?.periods,
+          wideChange: preview?.wideChange,
+          readWithAi: lists.some((list) => readingState(list)?.status === "leida"),
+        });
     result.push({
-      supplier, period, summary, waiting,
+      supplier, period, summary, waiting, verdict,
       files: lists.map((list) => ({ id: list.id, name: list.fileName, sender: list.sender, receivedAt: list.receivedAt, reading: readingState(list) })),
     });
   }
-  const discarded = (await autoDiscardedLists()).map((list) => ({ ...list, kind: kindLabel(list.kind) }));
-  return NextResponse.json({ groups: result, discarded });
+  const history = (await resolvedPriceLists()).map((list) => ({
+    ...list,
+    kind: list.resolvedBy === "Lector automático" ? kindLabel(list.kind) : null,
+  }));
+  return NextResponse.json({ groups: result, history });
 }
 
 // Vista previa de las listas elegidas para el mes indicado.

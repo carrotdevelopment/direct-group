@@ -22,7 +22,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/domain/page-header";
 import { initialSelection, PriceImportPreviewTable } from "@/components/domain/price-import-preview";
-import { PriceListsInbox, type AutoDiscardedList, type ReceivedListGroup } from "@/components/domain/price-lists-inbox";
+import { PriceListsInbox, type ReceivedListGroup, type ResolvedList } from "@/components/domain/price-lists-inbox";
 import { PriceManualWorkspace } from "@/components/domain/price-manual-workspace";
 import { parseEmailList } from "@/lib/email-list";
 import type { PricePreviewRow } from "@/lib/price-importer";
@@ -181,7 +181,7 @@ export function PriceRequestWorkspace() {
   const [importSelected, setImportSelected] = useState<Set<string>>(new Set());
   // Listas recibidas por correo: las pendientes y las que se están revisando.
   const [receivedLists, setReceivedLists] = useState<ReceivedListGroup[]>([]);
-  const [discardedLists, setDiscardedLists] = useState<AutoDiscardedList[]>([]);
+  const [listHistory, setListHistory] = useState<ResolvedList[]>([]);
   const [reviewing, setReviewing] = useState<ReceivedListGroup | null>(null);
   const importSection = useRef<HTMLElement>(null);
   const [importWarnings, setImportWarnings] = useState<string[]>([]);
@@ -302,9 +302,9 @@ export function PriceRequestWorkspace() {
     try {
       const response = await fetch("/api/price-requests/listas", { cache: "no-store" });
       if (!response.ok) return;
-      const data = (await response.json()) as { groups?: ReceivedListGroup[]; discarded?: AutoDiscardedList[] };
+      const data = (await response.json()) as { groups?: ReceivedListGroup[]; history?: ResolvedList[] };
       setReceivedLists(data.groups ?? []);
-      setDiscardedLists(data.discarded ?? []);
+      setListHistory(data.history ?? []);
     } catch {
       // Sin la bandeja se puede seguir cargando por archivo.
     }
@@ -996,7 +996,7 @@ export function PriceRequestWorkspace() {
 
       <PriceListsInbox
         groups={receivedLists}
-        discarded={discardedLists}
+        history={listHistory}
         busy={importProcessing || importSaving}
         onReview={(group) => void reviewReceivedLists(group)}
         onDiscard={(group) => void discardReceivedLists(group)}

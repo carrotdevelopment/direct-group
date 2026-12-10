@@ -56,6 +56,8 @@ type ParsedImport = {
   unmatched?: SupplierListRow[];
   sources?: Map<string, { sourceCode: string; needsReview: boolean; byDescription?: boolean }>;
   notes?: string[];
+  // Mes que dice el documento ("2026-10"), si lo dice.
+  period?: string | null;
 };
 
 export type PriceImportPreview = {
@@ -66,6 +68,10 @@ export type PriceImportPreview = {
   notes: string[];
   // Filas del archivo que no son de ningún producto cargado.
   unmatched: SupplierListRow[];
+  // Meses que dicen los documentos ("2026-10").
+  periods?: string[];
+  // Variación típica de los costos contra lo cargado en los últimos 6 meses, si es grande.
+  wideChange?: number | null;
 };
 
 type ParsedPdf = {
@@ -374,6 +380,7 @@ function matchSupplierList(input: ImportInput, list: SupplierList, allProducts: 
     sources,
     warnings,
     notes,
+    period: list.period ? `${list.period.year}-${String(list.period.month).padStart(2, "0")}` : null,
     message: prices.length
       ? `${list.rows.length} precios leídos de ${input.fileName}: ${prices.length} son de productos cargados.`
       : `Leí ${list.rows.length} precios de ${input.fileName}, pero ninguno es de un producto activo de ${input.supplier}.`,
@@ -709,6 +716,8 @@ export async function previewPriceImport(
       : warnings,
     notes: parsed.notes ?? [],
     unmatched: parsed.unmatched ?? [],
+    periods: parsed.period ? [parsed.period] : [],
+    wideChange: wide?.change ?? null,
     prices: rows,
   };
 }

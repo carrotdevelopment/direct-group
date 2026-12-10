@@ -73,7 +73,7 @@ export async function POST(request: Request) {
 
   // Si los precios salieron de listas recibidas por correo, dejan de estar pendientes.
   const listIds = Array.isArray(body?.listIds) ? body.listIds.map(String).filter((id) => /^[0-9a-f-]{36}$/i.test(id)) : [];
-  if (listIds.length) await resolvePriceLists(listIds, "cargada", (await currentPasajeActor()).name);
+  if (listIds.length) await resolvePriceLists(listIds, "cargada", (await currentPasajeActor()).name, prices.length);
 
   const created = prices.length - replaced;
   const parts = [

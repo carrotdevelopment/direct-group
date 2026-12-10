@@ -829,7 +829,7 @@ model ReceivedPriceList {
   messageId       String    @map("mensaje_id") @db.VarChar(64)
   attachmentIndex Int       @map("adjunto")
   sha256          String    @db.Char(64)
-  // Se vacía cuando la lista se carga o se descarta.
+  // Se vacía 90 días después de cargar o descartar la lista (y en los archivos repetidos).
   content         Bytes?    @map("contenido")
   status          String    @default("pendiente") @map("estado") @db.VarChar(20)
   // Proveedores sin formato fijo: qué documento es (lista_precios, factura, …) y lo que leyó Claude.
@@ -837,10 +837,13 @@ model ReceivedPriceList {
   reading         Json?     @map("lectura")
   resolvedBy      String?   @map("resuelta_por") @db.VarChar(255)
   resolvedAt      DateTime? @map("resuelta_at") @db.Timestamptz(6)
+  // Cuántos precios se cargaron al confirmar la vista previa (los mismos para todas las listas de esa carga).
+  loadedCount     Int?      @map("cargados")
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   @@unique([messageId, attachmentIndex, supplier], map: "listas_precios_recibidas_mensaje_adjunto_key")
   @@index([status], map: "listas_precios_recibidas_estado_idx")
+  @@index([resolvedAt], map: "listas_precios_recibidas_resuelta_at_idx")
   @@index([supplier, period, sha256], map: "listas_precios_recibidas_sha256_idx")
   @@map("listas_precios_recibidas")
 }
