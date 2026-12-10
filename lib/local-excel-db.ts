@@ -1233,8 +1233,8 @@ export function readSantanderStockRowsFromExcel() {
 }
 
 const clientNamesSeed = [
-  "Macro", "Provincia", "Producteca", "Credicoop REG", "HSBC", "Santander",
-  "Credicoop ES", "Massalin", "Pampa", "CTC", "Supervielle", "Amex Futuro",
+  "Macro", "Provincia", "Producteca", "Credicoop", "HSBC", "Santander",
+  "Massalin", "Pampa", "CTC", "Supervielle", "Amex Futuro",
   "Amex", "Comafi", "Importados", "Syngenta", "Umiles",
 ];
 

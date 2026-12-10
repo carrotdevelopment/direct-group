@@ -79,14 +79,15 @@ type PendingState = {
   codeType?: CodeType;
 };
 
+// Credicoop es un solo cliente: si el código es de la planilla regular o la especial se elige en "Tipo"
+// ("Credicoop REG" y "Credicoop ES" eran nombres de la planilla vieja y no coinciden con lo guardado ni con Permisos).
 const baseClients = [
   "Macro",
   "Provincia",
   "Producteca",
-  "Credicoop REG",
+  "Credicoop",
   "HSBC",
   "Santander",
-  "Credicoop ES",
   "Massalin",
   "Pampa",
   "CTC",
