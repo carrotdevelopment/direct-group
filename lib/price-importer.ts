@@ -642,13 +642,17 @@ async function parsePdf(
 
 const priceValues = ({ informedAt, costDg, vatRate, publicPrice }: ExcelPrice): PriceValues => ({ informedAt, costDg, vatRate, publicPrice });
 
+// Productos activos, para cruzar varias listas sin volver a leer el catálogo en cada una.
+export async function activeProducts() {
+  const productSource = usesPostgres() ? await readProductsFromPostgres() : readProductsFromExcel();
+  return productSource.filter((product) => product.active);
+}
+
 export async function previewPriceImport(
   input: ImportInput,
+  products?: ExcelProduct[],
 ): Promise<PriceImportPreview> {
-  const productSource = usesPostgres()
-    ? await readProductsFromPostgres()
-    : readProductsFromExcel();
-  const allProducts = productSource.filter((product) => product.active);
+  const allProducts = products ?? (await activeProducts());
   const extension = input.fileName.split(".").pop()?.toLowerCase();
   let parsed: ParsedImport;
   if (input.list) parsed = matchSupplierList(input, input.list, allProducts);

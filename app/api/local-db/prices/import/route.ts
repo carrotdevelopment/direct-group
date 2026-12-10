@@ -5,6 +5,7 @@ import { usesPostgres } from "@/lib/data-source";
 import { readPricesFromPostgres, readProductsFromPostgres, upsertPricesToPostgres } from "@/lib/postgres-replica-db";
 import { calculateMarkup } from "@/lib/price-importer";
 import { resolvePriceLists } from "@/lib/supplier-lists";
+import { invalidateInbox } from "@/lib/received-lists-cache";
 import { supplierPriceFormat } from "@/lib/supplier-price-list";
 
 export const runtime = "nodejs";
@@ -74,6 +75,8 @@ export async function POST(request: Request) {
   // Si los precios salieron de listas recibidas por correo, dejan de estar pendientes.
   const listIds = Array.isArray(body?.listIds) ? body.listIds.map(String).filter((id) => /^[0-9a-f-]{36}$/i.test(id)) : [];
   if (listIds.length) await resolvePriceLists(listIds, "cargada", (await currentPasajeActor()).name, prices.length);
+  // Cambiaron los precios: lo que dice la bandeja de listas recibidas hay que recalcularlo.
+  invalidateInbox();
 
   const created = prices.length - replaced;
   const parts = [

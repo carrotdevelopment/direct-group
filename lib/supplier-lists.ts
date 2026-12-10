@@ -199,6 +199,21 @@ export function receivedListFile(id: string) {
   return excelPostgres.receivedPriceList.findUnique({ where: { id }, select: { fileName: true, content: true } });
 }
 
+// Las pendientes sin el archivo: alcanza para la bandeja (lo que leyó Claude está en reading).
+export function pendingPriceListsWithoutFiles() {
+  return excelPostgres.receivedPriceList.findMany({
+    where: { status: "pendiente" },
+    select: { id: true, supplier: true, period: true, fileName: true, sender: true, receivedAt: true, kind: true, reading: true },
+    orderBy: [{ supplier: "asc" }, { period: "desc" }, { receivedAt: "asc" }],
+  });
+}
+
+export async function receivedListContents(ids: string[]) {
+  if (!ids.length) return new Map<string, Uint8Array>();
+  const rows = await excelPostgres.receivedPriceList.findMany({ where: { id: { in: ids } }, select: { id: true, content: true } });
+  return new Map(rows.filter((row) => row.content).map((row) => [row.id, row.content as Uint8Array]));
+}
+
 export function pendingPriceLists() {
   return excelPostgres.receivedPriceList.findMany({ where: { status: "pendiente" }, orderBy: [{ supplier: "asc" }, { period: "desc" }, { receivedAt: "asc" }] });
 }
