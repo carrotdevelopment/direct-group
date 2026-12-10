@@ -5,6 +5,7 @@ import { getInboxAttachment, getInboxThread, listInbox, type InboxMessage } from
 import { buildPriceRequestMail, periodOf, supplierMailTemplates } from "@/lib/supplier-mail";
 import { acceptsAttachment, needsAiReading, readReceivedList } from "@/lib/supplier-list-reader";
 import type { SupplierMailTemplates } from "@/lib/org-settings";
+import { checkSupplierSheets } from "@/lib/supplier-sheets";
 
 // Listas de precios que llegan a la casilla de proveedores: quedan pendientes con su vista previa y los
 // precios se cargan recién cuando alguien confirma. Sin "server-only": lo usa también la tarea programada.
@@ -127,6 +128,10 @@ export async function checkSupplierLists(now = new Date()) {
       errors.push(`${item.supplier} (${item.name}): ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+  // Proveedores que mantienen una planilla de Google en vez de mandar la lista por correo.
+  const sheets = await checkSupplierSheets(now);
+  created += sheets.created;
+  errors.push(...sheets.errors);
   const read = await readPendingLists();
   await purgeOldFiles(now);
   return { suppliers: contacts.length, created, ...read, errors: [...errors, ...read.errors] };

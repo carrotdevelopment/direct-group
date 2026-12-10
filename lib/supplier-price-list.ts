@@ -21,6 +21,15 @@ const FORMATS: Record<string, SupplierPriceFormat> = {
     publicPrice: ["Precio Público"],
     markup: 65,
   },
+  // Planilla de Google que BIDCOM mantiene actualizada (se baja sola, ver lib/supplier-sheets.ts). El costo DG es el
+  // contado sin IVA, como se cargó siempre; las columnas a plazo traen el IVA incluido.
+  BIDCOM: {
+    code: ["Codigo"],
+    description: ["Titulo"],
+    costDg: ["Costo Sin IVA"],
+    vatRate: ["IVA"],
+    publicPrice: ["PVP"],
+  },
 };
 
 export function supplierPriceFormat(supplier: string): SupplierPriceFormat | null {
