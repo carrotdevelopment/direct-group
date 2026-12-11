@@ -249,7 +249,8 @@ function deriveDisplay(fila: Fila, cfg: ClienteConfig) {
   const fecha = (m.fecha ? isoDateFromCell(fila[m.fecha]) : "") || fechaFromParts || fila["Fecha"] || fila.fecha || "";
 
   // Fallbacks handle both mapped imports and manually-entered "otras operaciones" rows
-  const codigo = (m.codigo ? fila[m.codigo] : null) ?? fila.codigo_cliente ?? fila["SKU"] ?? "";
+  // El archivo de Banco de la Pampa trae los códigos con barra ("76|5202 "): en la plataforma son "76-5202".
+  const codigo = ((m.codigo ? fila[m.codigo] : null) ?? fila.codigo_cliente ?? fila["SKU"] ?? "").trim().replace(/\s*\|\s*/g, "-");
   const desc   = (m.desc   ? fila[m.desc]   : null) ?? fila.producto ?? fila["Artículo"] ?? fila["Descripcion"] ?? fila["Apellido_nombre"] ?? "";
   const cant   = (m.cant   ? fila[m.cant]   : null) ?? fila.cantidad ?? fila["Cantidad"] ?? (m.cant ? "" : "1");
 
