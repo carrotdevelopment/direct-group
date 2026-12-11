@@ -233,10 +233,12 @@ function clientLayout(input: ProposalInput): ClientLayout | null {
       ],
     };
   }
-  if (client === "credicoop") {
+  if (client === "credicoop" || client === "massalin") {
+    // Massalin usa las mismas columnas sin las del flete: su "Costo" es el PVC sin IVA completo.
+    const withFreight = client === "credicoop";
     const today = new Date().toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "America/Argentina/Buenos_Aires" });
     // "Costo" es el precio a Credicoop sin el flete; "Costo total" suma el flete (el PVC sin IVA).
-    const cost = (row: ProposalRow) => round2(num(row.pvcNoVat) - num(row.freightNoVat));
+    const cost = (row: ProposalRow) => round2(num(row.pvcNoVat) - (withFreight ? num(row.freightNoVat) : 0));
     const vatFactor = (row: ProposalRow) => 1 + num(row.vatRate) / 100;
     return {
       sheetName: "Cotización",
@@ -255,9 +257,13 @@ function clientLayout(input: ProposalInput): ClientLayout | null {
         { header: "Costo", width: 13.7, value: cost, format: MONEY_FORMAT },
         { header: "IVA", width: 10.3, value: vatFactor, format: "0.000" },
         { header: "Costo con IVA", width: 16.4, value: (row) => round2(cost(row) * vatFactor(row)), format: MONEY_FORMAT },
-        { header: "Flete", width: 14.3, value: (row) => num(row.freightNoVat), format: MONEY_FORMAT },
-        { header: "Flete + IVA", width: 14.1, value: (row) => round2(num(row.freightNoVat) * 1.21), format: MONEY_FORMAT },
-        { header: "Costo total", width: 14.3, value: (row) => round2(cost(row) + num(row.freightNoVat)), format: MONEY_FORMAT },
+        ...(withFreight
+          ? [
+              { header: "Flete", width: 14.3, value: (row: ProposalRow) => num(row.freightNoVat), format: MONEY_FORMAT },
+              { header: "Flete + IVA", width: 14.1, value: (row: ProposalRow) => round2(num(row.freightNoVat) * 1.21), format: MONEY_FORMAT },
+              { header: "Costo total", width: 14.3, value: (row: ProposalRow) => round2(cost(row) + num(row.freightNoVat)), format: MONEY_FORMAT },
+            ]
+          : []),
         { header: "Foto", width: 30, image: true },
       ],
       notes: [`Buenos Aires ${today}`],

@@ -692,7 +692,7 @@ export function CostStructureWorkspace() {
     downloadBlob(createClientPricePdf(client, validity, exportable), "application/pdf", "pdf");
   }
 
-  // Propuesta de productos: solo los productos tildados. Amex y Credicoop tienen su propio formato; el resto, el de Pampa.
+  // Propuesta de productos: solo los productos tildados. Amex, Credicoop y Massalin tienen su propio formato; el resto, el de Pampa.
   const proposalRows = rows.filter((row) => selectedIds.has(row.id));
 
   function openProposal() {

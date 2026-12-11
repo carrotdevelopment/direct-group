@@ -31,6 +31,12 @@ describe("propuesta con el formato de cada cliente", () => {
     expect(values[17]).toBe("WV-02");
   });
 
+  it("Massalin: las columnas de Credicoop sin el flete, con el PVC sin IVA como costo", async () => {
+    const sheet = await read(await buildProductProposalWorkbook({ client: "Massalin", title: "", validity: "", rows: [{ ...row, clientCode: "REC-1" }] }));
+    expect(sheet.getRow(5).values).toEqual([, , , "Categoría", "Código", "Producto", "Descripcion", "Precio Público", "Costo", "IVA", "Costo con IVA", "Foto"]);
+    expect(sheet.getRow(6).values).toEqual([, , , "Hogar", "REC-1", "Escalera", "Desc", 76369.15, 62050, 1.21, 75080.5]);
+  });
+
   it("los demás clientes y Cotizar siguen con el formato general", async () => {
     const pampa = await read(await buildProductProposalWorkbook({ client: "Pampa", title: "", validity: "Dic", rows: [row] }));
     expect(pampa.getCell("A5").value).toBe("CÓDIGO");
