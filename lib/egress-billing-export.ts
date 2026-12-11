@@ -24,6 +24,8 @@ const LAYOUTS: Record<string, readonly BillingColumn[]> = {
     col("CEL", "Telefono1", "Telefono2"),
   ],
   amex: [
+    // Primero la fecha, como en la hoja CANJES de la planilla de facturación de Amex (dd/mm/aaaa).
+    col("Fecha", "fecha"),
     col("Descripcion", "desc"),
     col("Codigo", "codigo"),
     col("N° cta MR", "N° MR"),
