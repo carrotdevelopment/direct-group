@@ -839,8 +839,11 @@ function CargaCanjeForm({ config, codesByClient, onSave, onCancel }: {
     // Permite volver a elegir el mismo archivo después de corregirlo.
     finally { setXlLoading(false); if (fileRef.current) fileRef.current.value = ""; }
   }
-  function checkLayout(r: { headerFound: boolean; all: unknown[][]; values: unknown[][] }) {
-    const owner = codesOwner(r.values, codesByClient);
+  function checkLayout(r: { headerFound: boolean; all: unknown[][]; values: unknown[][]; filas: Fila[] }) {
+    // Con la columna de código configurada se mira solo esa: en las demás hay números (código postal, teléfono,
+    // cantidad) que pueden coincidir con códigos de otro cliente, como los de 4 cifras de Credicoop.
+    const codeColumn = config.canje.mapping.codigo;
+    const owner = codesOwner(codeColumn ? r.filas.map((fila) => [fila[codeColumn]]) : r.values, codesByClient);
     const wrongClient = !!owner && owner.toLowerCase() !== config.nombre.toLowerCase();
     setXlMismatch(wrongClient || !r.headerFound ? { owner: wrongClient ? owner : "", headerFound: r.headerFound } : null);
   }
@@ -1794,6 +1797,13 @@ export function EgressWorkspace() {
   }, []);
 
   const activeCodeSet = useMemo(() => new Set(validCodesByClient[cliente] ?? []), [validCodesByClient, cliente]);
+  // Para reconocer de qué cliente es un Excel cuentan también los códigos no vigentes.
+  const knownCodesByClient = useMemo(() => {
+    const merged: Record<string, string[]> = {};
+    for (const source of [validCodesByClient, inactiveCodesByClient])
+      for (const [client, codes] of Object.entries(source)) merged[client] = [...(merged[client] ?? []), ...codes];
+    return merged;
+  }, [validCodesByClient, inactiveCodesByClient]);
   const inactiveCodeSet = useMemo(() => new Set(inactiveCodesByClient[cliente] ?? []), [inactiveCodesByClient, cliente]);
 
   async function addLote(data: Omit<Lote, "id">) {
@@ -1991,7 +2001,7 @@ export function EgressWorkspace() {
           onClose={() => setView("list")} />
       )}
       {view === "ops"   && <CargaOtrasOp cliente={cliente} cfg={cfg} validCodes={activeCodeSet} inactiveCodes={inactiveCodeSet} productByCode={productByCodeByClient[cliente] ?? {}} onSave={addLote} onCancel={() => setView("list")} />}
-      {view === "canje" && <CargaCanjeForm config={cfg} codesByClient={validCodesByClient} onSave={addLote} onCancel={() => setView("list")} />}
+      {view === "canje" && <CargaCanjeForm config={cfg} codesByClient={knownCodesByClient} onSave={addLote} onCancel={() => setView("list")} />}
 
       <EgressBulkDeactivate key={cliente} client={cliente} batches={batches} onComplete={() => loadEgresses(cliente)}
         onBatchSelect={(id) => setHistoryBatch({ client: cliente, id })} />
