@@ -36,6 +36,8 @@ const LAYOUTS: Record<string, readonly BillingColumn[]> = {
     col("Observaciones"),
     col("Localidad"),
     col("Cod Postal", "CP"),
+    // El importe del canje como lo manda Amex ("Amount"), al final para no correr las columnas de la planilla.
+    col("Importe", "Amount"),
   ],
   massalin: [
     col("Descripcion", "desc"),

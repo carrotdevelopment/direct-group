@@ -22,14 +22,14 @@ describe("Excel de egresos con el formato de facturación", () => {
     expect(sheet[1]).toEqual(["998", "Pérez Ana", "Calle 1", "0123", "Rosario", "Santa Fe", "1234", 2, { t: "n", v: 46346, z: "dd/mm/yyyy" }, "Licuadora", "341555"]);
   });
 
-  it("Amex: el teléfono queda vacío y los datos migrados salen de la columna (planilla)", () => {
+  it("Amex: el teléfono queda vacío, los datos migrados salen de la columna (planilla) y el importe es el Amount", () => {
     const sheet = billingExportSheet("Amex", [{
       ...base, codigo: "OFED-1", desc: "Valija",
       raw: { "N° MR": "55", "N° Certificado": "C1", "Nombre y Apellido": "Ana", Direccion: "Calle 2", Email: "a@b.c",
-        "Observaciones (planilla)": "timbre", Localidad: "CABA", CP: "1000" },
+        "Observaciones (planilla)": "timbre", Localidad: "CABA", CP: "1000", Amount: "733633.97575" },
     }])!;
-    expect(sheet[0]).toEqual(["Descripcion", "Codigo", "N° cta MR", "N° Certificado", "Nombre y Apellido", "Domicilo", "Telefono", "mail", "Observaciones", "Localidad", "Cod Postal"]);
-    expect(sheet[1]).toEqual(["Valija", "OFED-1", "55", "C1", "Ana", "Calle 2", "", "a@b.c", "timbre", "CABA", "1000"]);
+    expect(sheet[0]).toEqual(["Descripcion", "Codigo", "N° cta MR", "N° Certificado", "Nombre y Apellido", "Domicilo", "Telefono", "mail", "Observaciones", "Localidad", "Cod Postal", "Importe"]);
+    expect(sheet[1]).toEqual(["Valija", "OFED-1", "55", "C1", "Ana", "Calle 2", "", "a@b.c", "timbre", "CABA", "1000", 733633.97575]);
   });
 
   it("Massalin: toma el seguimiento con el título mal codificado y el importe como número", () => {
