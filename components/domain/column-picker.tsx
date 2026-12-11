@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Plus, X } from "lucide-react";
 
 // Lista de columnas de una tabla: cuáles se ven, en qué orden (con flechas o arrastrando) y botón para
@@ -13,8 +13,18 @@ export function ColPicker({ visibleCols, allKeys, labelOf = (k) => k, onAdd, onR
 }) {
   const hidden = allKeys.filter((k) => !visibleCols.includes(k));
   const dragged = useRef<string | null>(null);
+  // Se abre alineado a la derecha del botón; si así se sale por la izquierda (queda debajo del menú lateral cuando el
+  // botón está cerca del borde), se alinea a la izquierda del botón.
+  const panel = useRef<HTMLDivElement>(null);
+  const [alignLeft, setAlignLeft] = useState(false);
+  useLayoutEffect(() => {
+    const rect = panel.current?.getBoundingClientRect();
+    const sidebar = document.querySelector("aside")?.getBoundingClientRect();
+    const minLeft = sidebar && sidebar.width > 0 && sidebar.right < window.innerWidth / 2 ? sidebar.right : 0;
+    if (rect && rect.left < minLeft + 8) setAlignLeft(true);
+  }, []);
   return (
-    <div className="absolute right-0 top-9 z-30 w-64 overflow-hidden rounded-xl border border-[#dbe4ef] bg-white shadow-xl">
+    <div ref={panel} className={`absolute ${alignLeft ? "left-0" : "right-0"} top-9 z-30 w-64 overflow-hidden rounded-xl border border-[#dbe4ef] bg-white shadow-xl`}>
       <div className="flex items-center justify-between gap-2 border-b border-[#dbe4ef] px-3 py-2">
         <span className="text-[11px] font-black uppercase tracking-wide text-[#5a6a82]">Columnas</span>
         <button type="button" onClick={onSave} disabled={saveState === "saving"}
