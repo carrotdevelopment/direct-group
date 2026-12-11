@@ -14,7 +14,13 @@ import {
 
 export const runtime = "nodejs";
 
-type ProposalItem = { uniqueCode?: string; clientCode?: string; product?: string; category?: string; price?: number };
+type ProposalItem = {
+  uniqueCode?: string; clientCode?: string; product?: string; category?: string; price?: number;
+  // Para los formatos propios de cada cliente (Amex, Credicoop).
+  publicPrice?: number; vatRate?: number; freightNoVat?: number; pvcNoVat?: number; stock?: number;
+};
+
+const optionalNumber = (value: unknown) => (value === undefined || value === null || !Number.isFinite(Number(value)) ? undefined : Number(value));
 
 const MAX_ITEMS = 300;
 const IMAGE_MAX_PX = 600;
@@ -52,6 +58,7 @@ export async function POST(request: Request) {
     items?: ProposalItem[];
     // Cotizar: el destinatario puede ser cualquiera (no un cliente de la lista) y los productos, de cualquier cliente.
     quote?: boolean;
+    amexPct?: number;
   } | null;
   const client = body?.client?.trim() ?? "";
   const items = Array.isArray(body?.items) ? body.items : [];
@@ -84,6 +91,11 @@ export async function POST(request: Request) {
         price: Number.isFinite(Number(item.price)) ? Number(item.price) : 0,
         description: product?.description?.trim() || "",
         image: await loadImage(product?.imageUrl),
+        publicPrice: optionalNumber(item.publicPrice),
+        vatRate: optionalNumber(item.vatRate),
+        freightNoVat: optionalNumber(item.freightNoVat),
+        pvcNoVat: optionalNumber(item.pvcNoVat),
+        stock: optionalNumber(item.stock),
       };
     }),
   );
@@ -94,6 +106,8 @@ export async function POST(request: Request) {
     title,
     validity: body?.validity?.trim() ?? "",
     rows: sortProposalRows(rows),
+    amexPct: optionalNumber(body?.amexPct),
+    clientFormat: !body?.quote,
   });
   const fileName = proposalFileName(client, title);
   const missingImages = rows.filter((row) => !row.image).length;

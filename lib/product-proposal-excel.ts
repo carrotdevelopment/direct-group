@@ -19,6 +19,12 @@ export type ProposalRow = {
   price: number;
   description: string;
   image?: ProposalImage | null;
+  // Datos de la estructura de costos, para los formatos propios de cada cliente (Amex, Credicoop).
+  publicPrice?: number;
+  vatRate?: number;
+  freightNoVat?: number;
+  pvcNoVat?: number;
+  stock?: number;
 };
 
 export type ProposalInput = {
@@ -26,6 +32,10 @@ export type ProposalInput = {
   title: string;
   validity: string;
   rows: ProposalRow[];
+  // Amex: porcentaje del período que se suma al PPS y al PVC s/IVA.
+  amexPct?: number;
+  // false: siempre el formato general (Cotizar arma propuestas para cualquier destinatario).
+  clientFormat?: boolean;
 };
 
 const HEADERS = ["CÓDIGO", "Categoría", "Producto", "Modelo", "Marca", "PVB", "Descripción", "Imagen"];
@@ -68,6 +78,8 @@ export function sortProposalRows<T extends { category: string; product: string }
 }
 
 export async function buildProductProposalWorkbook(input: ProposalInput): Promise<Buffer> {
+  const layout = input.clientFormat === false ? null : clientLayout(input);
+  if (layout) return buildLayoutWorkbook(input, layout);
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "Direct Group";
   const sheetName = (input.title.trim() || "Propuesta").replace(/[\\/?*[\]:]/g, " ").slice(0, 31).toUpperCase();
@@ -153,5 +165,168 @@ export async function buildProductProposalWorkbook(input: ProposalInput): Promis
     sheet.autoFilter = { from: { row: HEADER_ROW, column: 1 }, to: { row: HEADER_ROW, column: 7 } };
   }
 
+  return Buffer.from(await workbook.xlsx.writeBuffer());
+}
+
+// ── Formatos propios de cada cliente ─────────────────────────────────────────────────────────────────────────
+// Copian la planilla que el equipo le manda a cada cliente: mismas columnas, títulos y orden. Las columnas que
+// completa el cliente (PVA, puntos, CPP y descuento de Amex) quedan vacías.
+
+type LayoutColumn = {
+  header: string;
+  width: number;
+  value?: (row: ProposalRow) => string | number;
+  format?: string;
+  image?: boolean;
+  wide?: boolean;
+};
+
+type ClientLayout = {
+  sheetName: string;
+  firstColumn: number;
+  headerRow: number;
+  rowHeight: number;
+  title: { cell: string; text: string; size: number };
+  headerFill: string;
+  headerFont: string;
+  columns: LayoutColumn[];
+  notes?: string[];
+};
+
+const PLAIN_MONEY = '"$"#,##0.00';
+const num = (value: number | undefined) => (Number.isFinite(value) ? Number(value) : 0);
+const round2 = (value: number) => Math.round(value * 100) / 100;
+const plusPct = (value: number, pct: number) => round2(value * (1 + pct / 100));
+const pctLabel = (pct: number) => String(pct).replace(".", ",");
+
+function clientLayout(input: ProposalInput): ClientLayout | null {
+  const client = input.client.trim().replace(/\s+/g, " ").toLowerCase();
+  const title = input.title.trim();
+  const validity = input.validity.trim();
+  if (client === "amex") {
+    const pct = num(input.amexPct);
+    return {
+      sheetName: (title || "Propuesta").replace(/[\\/?*[\]:]/g, " ").slice(0, 31),
+      firstColumn: 2,
+      headerRow: 6,
+      rowHeight: 84,
+      title: { cell: "C5", text: ` American Express - Propuesta ${[title, validity].filter(Boolean).join(" ")}`.trimEnd(), size: 16 },
+      headerFill: "FF0070C0",
+      headerFont: "FFFFFFFF",
+      columns: [
+        { header: "Código", width: 14.9, value: (row) => row.clientCode.trim() || "NUEVOS" },
+        { header: "Nombre", width: 43, value: (row) => row.product },
+        { header: "Marca", width: 19.4, value: (row) => row.brand },
+        { header: "PPS", width: 16, value: (row) => num(row.publicPrice), format: PLAIN_MONEY },
+        { header: `PPS +${pctLabel(pct)}%`, width: 16.1, value: (row) => plusPct(num(row.publicPrice), pct), format: PLAIN_MONEY },
+        { header: "IVA", width: 6.1, value: (row) => num(row.vatRate) / 100, format: "0.0%" },
+        { header: `PPS s/IVA +${pctLabel(pct)}`, width: 19, value: (row) => plusPct(num(row.pvcNoVat), pct), format: PLAIN_MONEY },
+        { header: "Delivery", width: 13.6, value: (row) => num(row.freightNoVat), format: PLAIN_MONEY },
+        { header: "PVA", width: 14 },
+        { header: "PUNTOS", width: 9 },
+        { header: "CPP", width: 9.4 },
+        { header: "Dto", width: 11.9 },
+        { header: "Descripción", width: 44.3, value: (row) => row.description, wide: true },
+        { header: "Foto", width: 30.7, image: true },
+        { header: "Stock", width: 8.6, value: (row) => num(row.stock) },
+        { header: "Código unico", width: 21.7, value: (row) => row.model },
+      ],
+    };
+  }
+  if (client === "credicoop") {
+    const today = new Date().toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "America/Argentina/Buenos_Aires" });
+    // "Costo" es el precio a Credicoop sin el flete; "Costo total" suma el flete (el PVC sin IVA).
+    const cost = (row: ProposalRow) => round2(num(row.pvcNoVat) - num(row.freightNoVat));
+    const vatFactor = (row: ProposalRow) => 1 + num(row.vatRate) / 100;
+    return {
+      sheetName: "Cotización",
+      firstColumn: 3,
+      headerRow: 5,
+      rowHeight: 120,
+      title: { cell: "C1", text: [title, validity && `Vigencia: ${validity}`].filter(Boolean).join(" · ") || "Propuesta", size: 14 },
+      headerFill: "FFDDEBF7",
+      headerFont: "FF000000",
+      columns: [
+        { header: "Categoría", width: 20.7, value: (row) => row.category },
+        { header: "Código", width: 10, value: (row) => { const code = row.clientCode.trim(); return /^\d+$/.test(code) ? Number(code) : code || "NUEVO"; } },
+        { header: "Producto", width: 39.3, value: (row) => row.product },
+        { header: "Descripcion", width: 39.3, value: (row) => row.description, wide: true },
+        { header: "Precio Público", width: 17.1, value: (row) => num(row.publicPrice), format: MONEY_FORMAT },
+        { header: "Costo", width: 13.7, value: cost, format: MONEY_FORMAT },
+        { header: "IVA", width: 10.3, value: vatFactor, format: "0.000" },
+        { header: "Costo con IVA", width: 16.4, value: (row) => round2(cost(row) * vatFactor(row)), format: MONEY_FORMAT },
+        { header: "Flete", width: 14.3, value: (row) => num(row.freightNoVat), format: MONEY_FORMAT },
+        { header: "Flete + IVA", width: 14.1, value: (row) => round2(num(row.freightNoVat) * 1.21), format: MONEY_FORMAT },
+        { header: "Costo total", width: 14.3, value: (row) => round2(cost(row) + num(row.freightNoVat)), format: MONEY_FORMAT },
+        { header: "Foto", width: 30, image: true },
+      ],
+      notes: [`Buenos Aires ${today}`],
+    };
+  }
+  return null;
+}
+
+async function buildLayoutWorkbook(input: ProposalInput, layout: ClientLayout): Promise<Buffer> {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = "Direct Group";
+  const sheet = workbook.addWorksheet(layout.sheetName, {
+    views: [{ state: "frozen", ySplit: layout.headerRow, showGridLines: false }],
+    pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 },
+  });
+  const first = layout.firstColumn;
+  for (let col = 1; col < first; col++) sheet.getColumn(col).width = 4;
+  layout.columns.forEach((column, index) => { sheet.getColumn(first + index).width = column.width; });
+
+  const title = sheet.getCell(layout.title.cell);
+  title.value = layout.title.text;
+  title.font = { bold: true, size: layout.title.size };
+
+  const header = sheet.getRow(layout.headerRow);
+  header.height = 30;
+  layout.columns.forEach((column, index) => {
+    const cell = header.getCell(first + index);
+    cell.value = column.header;
+    cell.font = { bold: true, size: 11, color: { argb: layout.headerFont } };
+    cell.fill = fill(layout.headerFill);
+    cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
+    cell.border = THIN;
+  });
+
+  const rowPx = (layout.rowHeight * 96) / 72;
+  const pad = 6;
+  input.rows.forEach((item, index) => {
+    const rowNumber = layout.headerRow + 1 + index;
+    const row = sheet.getRow(rowNumber);
+    row.height = layout.rowHeight;
+    layout.columns.forEach((column, colIndex) => {
+      const col = first + colIndex;
+      const cell = row.getCell(col);
+      if (column.value) cell.value = column.value(item);
+      if (column.format) cell.numFmt = column.format;
+      cell.alignment = { vertical: "middle", horizontal: column.wide ? "left" : "center", wrapText: true };
+      cell.border = THIN;
+      cell.font = { size: column.wide ? 9 : 11, bold: colIndex === 0 };
+      const image = item.image;
+      if (column.image && image && image.width > 0 && image.height > 0) {
+        const colPx = columnPixels(column.width);
+        const scale = Math.min((colPx - pad * 2) / image.width, (rowPx - pad * 2) / image.height);
+        const width = Math.round(image.width * scale);
+        const height = Math.round(image.height * scale);
+        const imageId = workbook.addImage({ buffer: image.buffer as unknown as ExcelJS.Buffer, extension: image.extension });
+        sheet.addImage(imageId, {
+          tl: { col: col - 1 + (colPx - width) / 2 / colPx, row: rowNumber - 1 + (rowPx - height) / 2 / rowPx } as ExcelJS.Anchor,
+          ext: { width, height },
+          editAs: "oneCell",
+        });
+      }
+    });
+  });
+
+  let noteRow = layout.headerRow + input.rows.length + 3;
+  for (const note of layout.notes ?? []) {
+    sheet.getCell(noteRow, 1).value = note;
+    sheet.getCell(noteRow, 1).font = { size: 11 };
+    noteRow += 2;
+  }
   return Buffer.from(await workbook.xlsx.writeBuffer());
 }

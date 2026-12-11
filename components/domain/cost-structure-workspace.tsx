@@ -692,7 +692,7 @@ export function CostStructureWorkspace() {
     downloadBlob(createClientPricePdf(client, validity, exportable), "application/pdf", "pdf");
   }
 
-  // Propuesta de productos (formato Pampa): solo los productos tildados en la tabla.
+  // Propuesta de productos: solo los productos tildados. Amex y Credicoop tienen su propio formato; el resto, el de Pampa.
   const proposalRows = rows.filter((row) => selectedIds.has(row.id));
 
   function openProposal() {
@@ -719,7 +719,13 @@ export function CostStructureWorkspace() {
             product: row.product,
             category: row.category,
             price: row.pvcWithVat,
+            publicPrice: row.publicPrice,
+            vatRate: row.vatRate,
+            freightNoVat: row.freightNoVat,
+            pvcNoVat: row.pvcNoVat,
+            stock: row.stock,
           })),
+          ...(isAmex ? { amexPct } : {}),
         }),
       });
       if (!res.ok) {
