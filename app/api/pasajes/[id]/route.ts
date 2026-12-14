@@ -1,6 +1,6 @@
 import { checkApiAccess, currentPasajeActor } from "@/server/lib/access";
 import { after, NextResponse } from "next/server";
-import { notifyPasajes } from "@/server/lib/pasaje-notify";
+import { queuePasajeNotice } from "@/server/lib/pasaje-notify";
 import { approvePasaje, cancelPasaje, confirmPasaje, editConfirmedPasaje, PasajeAjusteError, setPasajeDestination } from "@/lib/pasajes-ajustes-db";
 
 export const runtime = "nodejs";
@@ -16,8 +16,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const actor = await currentPasajeActor();
     if (body.action === "approve") {
       const pasaje = await approvePasaje(id, actor);
-      // Aviso a la encargada del destino para que confirme lo que llega.
-      after(() => notifyPasajes("recibir", [id], actor.name));
+      // Aviso a la encargada del destino; sale junto con los que apruebe en los próximos minutos.
+      after(() => queuePasajeNotice("recibir", [id], actor.name));
       return NextResponse.json({ pasaje });
     }
     if (body.action === "confirm") {

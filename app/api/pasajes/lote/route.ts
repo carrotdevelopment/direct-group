@@ -1,6 +1,6 @@
 import { checkApiAccess, currentPasajeActor } from "@/server/lib/access";
 import { after, NextResponse } from "next/server";
-import { notifyPasajes } from "@/server/lib/pasaje-notify";
+import { queuePasajeNotice } from "@/server/lib/pasaje-notify";
 import { approvePasajes, confirmPasajes, PasajeAjusteError } from "@/lib/pasajes-ajustes-db";
 
 export const runtime = "nodejs";
@@ -22,8 +22,8 @@ export async function POST(request: Request) {
     const actor = await currentPasajeActor();
     if (body.action === "approve") {
       const result = await approvePasajes(body.ids ?? [], actor);
-      // Un solo correo por encargada del destino con todos los aprobados.
-      if (result.done.length) after(() => notifyPasajes("recibir", result.done, actor.name));
+      // Aviso a la encargada del destino, junto con los que apruebe en los próximos minutos.
+      if (result.done.length) after(() => queuePasajeNotice("recibir", result.done, actor.name));
       return NextResponse.json(result);
     }
     if (body.action === "confirm") return NextResponse.json(await confirmPasajes(body.items ?? [], actor));
