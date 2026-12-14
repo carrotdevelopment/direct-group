@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { locateEgressData, repairMojibake, slashDate } from "@/lib/egress-file-layout";
+import { locateEgressData, repairMojibake, slashDate, excelSerialIsoSwapped, isPampaClient } from "@/lib/egress-file-layout";
 
 const columns = ["Producto", "Código Producto", "Nº Seg", "Usuario", "Email", "Fecha Canje"];
 
@@ -66,5 +66,19 @@ describe("fechas con barras del Excel del cliente", () => {
   });
   it("no inventa fechas imposibles", () => {
     expect(slashDate("31/02/2026")).toBeNull();
+  });
+});
+
+describe("fechas de Excel de Banco de la Pampa", () => {
+  it("da vuelta día y mes de las fechas de Excel (el 11/12 llega como 12/11)", () => {
+    // 46338 = 12/11/2026 en Excel → es el 11 de diciembre.
+    expect(excelSerialIsoSwapped("46338.32")).toBe("2026-12-11");
+    // 46368 = 12/12/2026: queda igual.
+    expect(excelSerialIsoSwapped("46368")).toBe("2026-12-12");
+    // Texto o día mayor a 12: no se toca.
+    expect(excelSerialIsoSwapped("12/13/2026 1:05:00 PM")).toBeNull();
+    expect(excelSerialIsoSwapped("46339")).toBeNull();
+    expect(isPampaClient(" Pampa ")).toBe(true);
+    expect(isPampaClient("Credicoop")).toBe(false);
   });
 });

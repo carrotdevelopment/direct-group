@@ -7,7 +7,7 @@ import { PageHeader } from "@/components/domain/page-header";
 import { EgressBulkDeactivate, batchOptionLabel, type EgressBatchOption } from "@/components/domain/egress-bulk-deactivate";
 import { EGRESS_EXPORT_MAX_ROWS, displayDecimal, egressExportFileName, egressExportSheet } from "@/lib/egress-history-export";
 import { billingExportFileName, billingExportSheet, hasBillingExport } from "@/lib/egress-billing-export";
-import { locateEgressData, repairMojibake, slashDate } from "@/lib/egress-file-layout";
+import { excelSerialIsoSwapped, isPampaClient, locateEgressData, repairMojibake, slashDate } from "@/lib/egress-file-layout";
 import { CredicoopTxtError, credicoopTxtRows, decodeTxt, isTxtFile } from "@/lib/credicoop-txt";
 import { egressSheetIndex, readEgressWorkbook } from "@/lib/egress-workbook";
 import { relativeDates, type RelativeDateRange } from "@/lib/relative-dates";
@@ -246,7 +246,9 @@ function deriveDisplay(fila: Fila, cfg: ClienteConfig) {
   const fechaFromParts = (dia && mes && ano)
     ? `${ano.length === 2 ? "20" + ano : ano}-${mes.padStart(2, "0")}-${dia.padStart(2, "0")}`
     : "";
-  const fecha = (m.fecha ? isoDateFromCell(fila[m.fecha]) : "") || fechaFromParts || fila["Fecha"] || fila.fecha || "";
+  const fechaCell = m.fecha ? fila[m.fecha] : undefined;
+  const fecha = (isPampaClient(cfg.nombre) && fechaCell ? excelSerialIsoSwapped(fechaCell) : null)
+    || (m.fecha ? isoDateFromCell(fechaCell) : "") || fechaFromParts || fila["Fecha"] || fila.fecha || "";
 
   // Fallbacks handle both mapped imports and manually-entered "otras operaciones" rows
   // El archivo de Banco de la Pampa trae los códigos con barra ("76|5202 "): en la plataforma son "76-5202".

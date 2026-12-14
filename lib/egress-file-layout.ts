@@ -75,3 +75,21 @@ export function slashDate(raw: string) {
   if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
   return { year, month, day, iso: date.toISOString().slice(0, 10), date };
 }
+
+// El sistema de Banco de la Pampa exporta las fechas como mes/día y Excel convierte en fecha las que puede (con día
+// hasta 12), dando vuelta día y mes: el 11/12 llega como 12/11. Las de día 13 en adelante quedan como texto
+// ("12/13/2026 1:05 PM") y se leen bien. Para las fechas de Excel de Pampa se vuelven a dar vuelta día y mes.
+export function isPampaClient(name: string) {
+  return name.trim().toLowerCase() === "pampa";
+}
+
+export function excelSerialIsoSwapped(value: string) {
+  const raw = String(value ?? "").trim();
+  if (!/^\d{5}(\.\d+)?$/.test(raw)) return null;
+  const serial = Math.floor(Number(raw));
+  if (serial <= 30000 || serial >= 80000) return null;
+  const date = new Date(Date.UTC(1899, 11, 30) + serial * 86_400_000);
+  const [year, month, day] = [date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate()];
+  if (day > 12) return null;
+  return `${year}-${String(day).padStart(2, "0")}-${String(month).padStart(2, "0")}`;
+}
