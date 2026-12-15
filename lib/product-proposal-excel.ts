@@ -179,6 +179,10 @@ type LayoutColumn = {
   format?: string;
   image?: boolean;
   wide?: boolean;
+  // Color propio del título de la columna y de sus celdas (Santander pinta los precios; Umiles el SKU y el precio).
+  headerFill?: string;
+  fill?: string;
+  bold?: boolean;
 };
 
 type ClientLayout = {
@@ -186,11 +190,13 @@ type ClientLayout = {
   firstColumn: number;
   headerRow: number;
   rowHeight: number;
-  title: { cell: string; text: string; size: number };
+  title?: { cell: string; text: string; size: number };
   headerFill: string;
   headerFont: string;
   columns: LayoutColumn[];
   notes?: string[];
+  font?: { name?: string; size: number; headerSize?: number };
+  headerHeight?: number;
 };
 
 const PLAIN_MONEY = '"$"#,##0.00';
@@ -269,6 +275,70 @@ function clientLayout(input: ProposalInput): ClientLayout | null {
       notes: [`Buenos Aires ${today}`],
     };
   }
+  if (client === "santander") {
+    // Formato del "Anexo I - Reemplazos y Nuevos" del catálogo Superclub: precio propuesto (el PVC) contra el
+    // de la tienda oficial (el precio público) y la dispersión entre los dos. Origen, link de la tienda y el
+    // producto al que reemplaza los completa el equipo.
+    const SANTANDER_MONEY = '_-"$"\\ * #,##0_-;\\-"$"\\ * #,##0_-;_-"$"\\ * "-"??_-;_-@_-';
+    const GRAY = "FFC0C0C0";
+    const YELLOW_FILL = "FFFFFF00";
+    const GREEN = "FFCCFFCC";
+    const vat = (row: ProposalRow) => 1 + num(row.vatRate) / 100;
+    const publicNoVat = (row: ProposalRow) => round2(num(row.publicPrice) / vat(row));
+    return {
+      sheetName: "Anexo I - Reemplazos y Nuevos",
+      firstColumn: 2,
+      headerRow: 2,
+      rowHeight: 50.1,
+      headerHeight: 45.75,
+      headerFill: GRAY,
+      headerFont: "FF000000",
+      font: { name: "Calibri", size: 10, headerSize: 10 },
+      columns: [
+        { header: "CODIGO PROVEEDOR", width: 12, value: (row) => row.clientCode.trim() || "NUEVO" },
+        { header: "PRODUCTO", width: 59.7, value: (row) => row.product },
+        { header: "MARCA", width: 10.7, value: (row) => row.brand },
+        { header: "SKU", width: 12.6, value: (row) => row.model },
+        { header: "ORIGEN", width: 9.7 },
+        { header: `PRECIO ${validity || title || "PROPUESTO"} SIN IVA`, width: 11.7, value: (row) => num(row.pvcNoVat), format: SANTANDER_MONEY, headerFill: YELLOW_FILL },
+        { header: `PRECIO ${validity || title || "PROPUESTO"} CON IVA`, width: 11.7, value: (row) => num(row.price), format: SANTANDER_MONEY, headerFill: YELLOW_FILL },
+        { header: "PRECIO CON IVA TIENDA OFICIAL (NO PROMOCIONAL)", width: 11.7, value: (row) => num(row.publicPrice), format: SANTANDER_MONEY, headerFill: GREEN },
+        { header: "PRECIO SIN IVA TIENDA OFICIAL (NO PROMOCIONAL)", width: 11.7, value: publicNoVat, format: SANTANDER_MONEY, headerFill: GREEN },
+        { header: "LINK TIENDA OFICIAL", width: 11.7, headerFill: GREEN },
+        { header: "IMAGEN", width: 15.6, image: true },
+        {
+          header: "DISPERSION CONTRA PRECIO PROPUESTO",
+          width: 15.6,
+          value: (row) => { const store = publicNoVat(row); return store > 0 ? (num(row.pvcNoVat) - store) / store : 0; },
+          format: "0.0%",
+        },
+        { header: "Código al que reemplaza", width: 12 },
+        { header: "Descripción", width: 42.1, wide: true },
+      ],
+    };
+  }
+  if (client === "umiles") {
+    // Planilla de "Nuevos productos Umiles": sin título ni fotos, precio de venta sin IVA y stock inicial.
+    return {
+      sheetName: (title || "Hoja1").replace(/[\\/?*[\]:]/g, " ").slice(0, 31),
+      firstColumn: 1,
+      headerRow: 1,
+      rowHeight: 85.15,
+      headerFill: "FF4E95D9",
+      headerFont: "FFFFFFFF",
+      font: { name: "Aptos Narrow", size: 11 },
+      columns: [
+        { header: "SKU", width: 11.6, value: (row) => row.clientCode.trim() || "NUEVO", fill: "FFD9D9D9" },
+        { header: "PRODUCTO", width: 46.3, value: (row) => row.product },
+        { header: "MODELO", width: 21.1, value: (row) => row.model },
+        { header: "MARCA", width: 12.7, value: (row) => row.brand },
+        { header: "CATEGORIA", width: 20.7, value: (row) => row.category },
+        { header: "Precio de Venta ", width: 11.6, value: (row) => num(row.pvcNoVat), format: '"$"\\ #,##0', fill: "FFC1E5F5", bold: true },
+        { header: "DESCRIPCIÓN", width: 68.1, value: (row) => row.description, wide: true },
+        { header: "Stock Incial", width: 11.6, value: (row) => num(row.stock) },
+      ],
+    };
+  }
   return null;
 }
 
@@ -283,17 +353,21 @@ async function buildLayoutWorkbook(input: ProposalInput, layout: ClientLayout): 
   for (let col = 1; col < first; col++) sheet.getColumn(col).width = 4;
   layout.columns.forEach((column, index) => { sheet.getColumn(first + index).width = column.width; });
 
-  const title = sheet.getCell(layout.title.cell);
-  title.value = layout.title.text;
-  title.font = { bold: true, size: layout.title.size };
+  if (layout.title) {
+    const title = sheet.getCell(layout.title.cell);
+    title.value = layout.title.text;
+    title.font = { bold: true, size: layout.title.size };
+  }
+  const fontName = layout.font?.name;
+  const dataSize = layout.font?.size;
 
   const header = sheet.getRow(layout.headerRow);
-  header.height = 30;
+  header.height = layout.headerHeight ?? 30;
   layout.columns.forEach((column, index) => {
     const cell = header.getCell(first + index);
     cell.value = column.header;
-    cell.font = { bold: true, size: 11, color: { argb: layout.headerFont } };
-    cell.fill = fill(layout.headerFill);
+    cell.font = { name: fontName, bold: true, size: layout.font?.headerSize ?? 11, color: { argb: layout.headerFont } };
+    cell.fill = fill(column.headerFill ?? layout.headerFill);
     cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
     cell.border = THIN;
   });
@@ -311,7 +385,10 @@ async function buildLayoutWorkbook(input: ProposalInput, layout: ClientLayout): 
       if (column.format) cell.numFmt = column.format;
       cell.alignment = { vertical: "middle", horizontal: column.wide ? "left" : "center", wrapText: true };
       cell.border = THIN;
-      cell.font = { size: column.wide ? 9 : 11, bold: colIndex === 0 };
+      cell.font = dataSize
+        ? { name: fontName, size: dataSize, bold: !!column.bold }
+        : { size: column.wide ? 9 : 11, bold: colIndex === 0 };
+      if (column.fill) cell.fill = fill(column.fill);
       const image = item.image;
       if (column.image && image && image.width > 0 && image.height > 0) {
         const colPx = columnPixels(column.width);

@@ -37,6 +37,22 @@ describe("propuesta con el formato de cada cliente", () => {
     expect(sheet.getRow(6).values).toEqual([, , , "Hogar", "REC-1", "Escalera", "Desc", 76369.15, 62050, 1.21, 75080.5]);
   });
 
+  it("Santander: precio propuesto contra el de la tienda oficial, con la dispersión", async () => {
+    const sheet = await read(await buildProductProposalWorkbook({ client: "Santander", title: "", validity: "DIC26", rows: [{ ...row, clientCode: "", price: 75080.5 }] }));
+    expect(sheet.name).toBe("Anexo I - Reemplazos y Nuevos");
+    expect((sheet.getRow(2).values as unknown[]).slice(2, 10)).toEqual(["CODIGO PROVEEDOR", "PRODUCTO", "MARCA", "SKU", "ORIGEN", "PRECIO DIC26 SIN IVA", "PRECIO DIC26 CON IVA", "PRECIO CON IVA TIENDA OFICIAL (NO PROMOCIONAL)"]);
+    const values = sheet.getRow(3).values as unknown[];
+    expect(values.slice(2, 5)).toEqual(["NUEVO", "Escalera", "Marca"]);
+    expect(values.slice(7, 11)).toEqual([62050, 75080.5, 76369.15, 63115]);
+    expect(values[13]).toBeCloseTo((62050 - 63115) / 63115, 6);
+  });
+
+  it("Umiles: SKU, producto, modelo, marca, categoría, precio sin IVA, descripción y stock inicial", async () => {
+    const sheet = await read(await buildProductProposalWorkbook({ client: "Umiles", title: "", validity: "", rows: [{ ...row, clientCode: "URB-401" }] }));
+    expect(sheet.getRow(1).values).toEqual([, "SKU", "PRODUCTO", "MODELO", "MARCA", "CATEGORIA", "Precio de Venta ", "DESCRIPCIÓN", "Stock Incial"]);
+    expect(sheet.getRow(2).values).toEqual([, "URB-401", "Escalera", "WV-02", "Marca", "Hogar", 62050, "Desc", 20]);
+  });
+
   it("los demás clientes y Cotizar siguen con el formato general", async () => {
     const pampa = await read(await buildProductProposalWorkbook({ client: "Pampa", title: "", validity: "Dic", rows: [row] }));
     expect(pampa.getCell("A5").value).toBe("CÓDIGO");
