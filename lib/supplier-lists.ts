@@ -219,8 +219,13 @@ export async function receivedListContents(ids: string[]) {
   return new Map(rows.filter((row) => row.content).map((row) => [row.id, row.content as Uint8Array]));
 }
 
-export function pendingPriceLists() {
-  return excelPostgres.receivedPriceList.findMany({ where: { status: "pendiente" }, orderBy: [{ supplier: "asc" }, { period: "desc" }, { receivedAt: "asc" }] });
+// Solo las pendientes pedidas, con su archivo: traer todas (decenas de MB) demoraba varios segundos.
+export function pendingPriceListsByIds(ids: string[]) {
+  if (!ids.length) return Promise.resolve([]);
+  return excelPostgres.receivedPriceList.findMany({
+    where: { status: "pendiente", id: { in: ids } },
+    orderBy: [{ supplier: "asc" }, { period: "desc" }, { receivedAt: "asc" }],
+  });
 }
 
 // El archivo queda guardado (se borra a los 90 días) para poder abrirlo desde el historial.

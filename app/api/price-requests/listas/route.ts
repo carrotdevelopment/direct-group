@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { checkApiAccess, currentPasajeActor } from "@/server/lib/access";
 import {
-  pendingPriceLists,
+  pendingPriceListsByIds,
   pendingPriceListsWithoutFiles,
   receivedListContents,
   receivedListFile,
@@ -35,6 +35,20 @@ function readingState(list: Received) {
     rows: reading?.list?.rows.length ?? 0,
     proposed: reading?.list?.rows.filter((row) => row.proposedCode).length ?? 0,
   };
+}
+
+// Como Promise.all pero con a lo sumo `limit` tareas a la vez, para no ocupar todas las conexiones a la base.
+async function mapLimit<T, R>(items: T[], limit: number, task: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await task(items[index]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
 }
 
 function fileFor(list: Received): PriceListFile {
@@ -83,8 +97,8 @@ export async function GET(request: Request) {
     groups.set(key, [...(groups.get(key) ?? []), { ...list, content: contents.get(list.id) ?? null }]);
   }
   const products = await activeProducts();
-  const result = [];
-  for (const lists of groups.values()) {
+  // Los grupos se calculan de a varios a la vez (de a uno tardaba unos 3 segundos con 17 grupos).
+  const result = await mapLimit([...groups.values()], 4, async (lists) => {
     const { supplier, period } = lists[0];
     const [year, month] = period.split("-").map(Number);
     // Un archivo dañado no tapa a los demás: se muestra sin resumen y se puede descartar.
@@ -101,11 +115,11 @@ export async function GET(request: Request) {
           wideChange: preview?.wideChange,
           readWithAi: lists.some((list) => readingState(list)?.status === "leida"),
         });
-    result.push({
+    return {
       supplier, period, summary, waiting, verdict,
       files: lists.map((list) => ({ id: list.id, name: list.fileName, sender: list.sender, receivedAt: list.receivedAt, reading: readingState(list) })),
-    });
-  }
+    };
+  });
   storeInbox(key, result);
   return NextResponse.json({ groups: result, history });
 }
@@ -115,18 +129,18 @@ export async function POST(request: Request) {
   const denied = await checkApiAccess(["precios"], false);
   if (denied) return denied;
   const body = (await request.json().catch(() => null)) as { ids?: unknown; month?: unknown; year?: unknown } | null;
-  const ids = new Set(Array.isArray(body?.ids) ? body.ids.map(String) : []);
+  const ids = new Set(Array.isArray(body?.ids) ? body.ids.map(String).filter((id) => /^[0-9a-f-]{36}$/i.test(id)) : []);
   const month = Number(body?.month);
   const year = Number(body?.year);
   if (!Number.isInteger(month) || month < 1 || month > 12 || !Number.isInteger(year) || year < 2000 || year > 2100) {
     return NextResponse.json({ message: "Elegí mes y año." }, { status: 400 });
   }
-  const lists = (await pendingPriceLists()).filter((list) => ids.has(list.id) && list.content);
+  const lists = (await pendingPriceListsByIds([...ids])).filter((list) => list.content);
   if (!lists.length || lists.length !== ids.size) {
     return NextResponse.json({ message: "Esas listas ya se cargaron o se descartaron." }, { status: 409 });
   }
   try {
-    return NextResponse.json(await previewPriceLists(lists.map(fileFor), month, year));
+    return NextResponse.json(await previewPriceLists(lists.map(fileFor), month, year, await activeProducts()));
   } catch {
     return NextResponse.json({ message: "No pude leer alguno de los archivos recibidos." }, { status: 422 });
   }
