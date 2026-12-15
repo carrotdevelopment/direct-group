@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CalendarRange, Download, Mail } from "lucide-react";
 import { urbanoTemplate } from "@/lib/pasaje-export";
 
@@ -97,40 +97,62 @@ function ExcelLinks({
   );
 }
 
+type PasajeDay = {
+  day: string;
+  count: number;
+  units: number;
+  loads: number;
+  loadedBy: string[];
+  destinations: string[];
+  origins: PasajeBatch["origins"];
+};
+
+// Solicitudes por día: todas las cargas con la misma fecha de solicitud salen juntas, en una sola solicitud y
+// una planilla por shipper de origen. batches solo sirve para volver a pedir los días cuando cambian los lotes.
 export function PasajeBatchesSection({ batches }: { batches: PasajeBatch[] }) {
+  const [days, setDays] = useState<PasajeDay[] | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/pasajes/lotes?por=dia", { cache: "no-store" })
+      .then(async (response) => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message || "No se pudieron cargar las solicitudes.");
+        if (!cancelled) { setDays(data.days ?? []); setError(""); }
+      })
+      .catch((err) => { if (!cancelled) setError(err instanceof Error ? err.message : "No se pudieron cargar las solicitudes."); });
+    return () => { cancelled = true; };
+  }, [batches]);
+
   return (
     <section className="card animate-enter overflow-hidden">
       <div className="border-b border-[#e1e8f1] bg-white p-4">
-        <h2 className="text-sm font-black text-[#10233f]">Lotes cargados</h2>
+        <h2 className="text-sm font-black text-[#10233f]">Solicitudes por día</h2>
         <p className="mt-1 text-[11px] font-semibold text-[#5a6a82]">
-          Por cada carga: el Excel para mandarle a Urbano por correo y la
-          planilla de egresos para subir en Urbano, una por shipper de origen.
-          Los pasajes rechazados no salen en los Excel.
+          Por cada fecha de solicitud, con todas las cargas de ese día juntas: el Excel para mandarle a Urbano
+          por correo y la planilla de egresos para subir en Urbano, una por shipper de origen. Los pasajes
+          rechazados no salen en los Excel.
         </p>
       </div>
       <div className="max-h-[360px] divide-y divide-[#e7edf4] overflow-auto">
-        {batches.length === 0 && (
-          <p className="p-4 text-xs font-semibold text-[#5a6a82]">
-            Todavía no hay lotes cargados.
-          </p>
+        {error && <p className="p-4 text-xs font-bold text-[#a43d39]">{error}</p>}
+        {!error && days === null && <p className="p-4 text-xs font-semibold text-[#5a6a82]">Cargando…</p>}
+        {!error && days?.length === 0 && (
+          <p className="p-4 text-xs font-semibold text-[#5a6a82]">Todavía no hay pasajes cargados.</p>
         )}
-        {batches.map((batch) => (
-          <div
-            key={batch.id}
-            className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
-          >
+        {days?.map((day) => (
+          <div key={day.day} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
             <div className="min-w-0 text-xs">
               <div className="font-bold text-[#10233f]">
-                Solicitud del {displayDate(batch.requestDate)} · {batch.count}{" "}
-                {batch.count === 1 ? "pasaje" : "pasajes"}, {batch.units} u.
+                Solicitud del {displayDate(day.day)} · {day.count} {day.count === 1 ? "pasaje" : "pasajes"}, {day.units} u.
               </div>
               <div className="mt-0.5 text-[11px] text-[#5a6a82]">
-                {batch.origins.map((origin) => origin.client).join(", ")} →{" "}
-                {batch.destinations.join(", ")} · Cargó {batch.createdBy}
-                {batch.fileName ? ` · ${batch.fileName}` : ""}
+                {day.origins.map((origin) => origin.client).join(", ")} → {day.destinations.join(", ")} ·{" "}
+                {day.loads === 1 ? "1 carga" : `${day.loads} cargas`} de {day.loadedBy.join(", ")}
               </div>
             </div>
-            <BatchDownloads batch={batch} />
+            <ExcelLinks base="/api/pasajes/exportar/excel" origins={day.origins} extra={{ desde: day.day, hasta: day.day }} />
           </div>
         ))}
       </div>

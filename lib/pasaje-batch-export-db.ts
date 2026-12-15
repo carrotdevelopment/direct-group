@@ -249,3 +249,31 @@ export async function pasajeRangeExcel(actor: PasajeActor, from: string, to: str
   if (pasajes.length === 0) throw new PasajeAjusteError("No hay pasajes solicitados entre esas fechas.", 404);
   return pasajesExcel(pasajes, to, pasajeDay, format, shipper, client);
 }
+
+// Una fila por fecha de solicitud con todo lo que se pidió ese día, de cualquier carga (Excel, grilla o de a
+// uno): Liz le manda a Urbano una sola solicitud por día. Los días son los de los lotes recientes.
+export async function pasajeDaySummaries(actor: PasajeActor, limit = 15) {
+  const recent = await excelPostgres.pasajeBatch.findMany({ orderBy: { createdAt: "desc" }, take: 60, select: { requestDate: true, createdAt: true } });
+  const days = [...new Set(recent.map((batch) => (batch.requestDate ? isoDay(batch.requestDate) : argentinaDay(batch.createdAt))))]
+    .sort()
+    .reverse()
+    .slice(0, limit);
+  if (!days.length) return [];
+  const pasajes = await rangePasajes(actor, days[days.length - 1], days[0]);
+  const [shipperOf, outside] = await Promise.all([shipperLookup(), nonUrbanoShippers()]);
+  return days
+    .map((day) => {
+      const own = pasajes.filter((pasaje) => pasajeDay(pasaje) === day);
+      const rows = own.map((pasaje) => toExport(pasaje, shipperOf));
+      return {
+        day,
+        count: rows.length,
+        units: rows.reduce((sum, row) => sum + row.quantity, 0),
+        loads: new Set(own.map((pasaje) => pasaje.batchId ?? `uno:${pasaje.id}`)).size,
+        loadedBy: [...new Set(own.map((pasaje) => pasaje.createdBy))],
+        destinations: [...new Set(own.map((pasaje) => pasaje.toClient))],
+        origins: originsOf(rows, outside),
+      };
+    })
+    .filter((day) => day.count > 0);
+}
