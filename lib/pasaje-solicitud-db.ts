@@ -129,8 +129,9 @@ export async function createSolicitud(input: unknown, fileName: unknown, fileHas
     fromShipper: row.fromShipper || null,
     toShipper: row.toShipper || null,
     sourceRow: row.row,
-    fromDescription: row.fromDescription || null,
-    toDescription: row.toDescription || null,
+    // Sin descripción (celda vacía en la grilla o en el Excel), queda el nombre del producto.
+    fromDescription: (row.fromDescription || productName.get(normalize(row.uniqueCode)) || "").slice(0, 255) || null,
+    toDescription: (row.toDescription || productName.get(normalize(row.uniqueCode)) || "").slice(0, 255) || null,
     warning: row.status === "warning" ? row.messages.join(" ") : null,
   }));
 

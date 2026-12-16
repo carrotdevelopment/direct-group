@@ -68,15 +68,21 @@ function formatDate(iso: string | null) {
   return `${day}/${month}/${year}`;
 }
 
-// Pega un bloque copiado de Excel desde la celda elegida.
-function pasteInto(grid: GridRow[], text: string, startRow: number, startCol: number) {
+// Pega un bloque copiado de Excel desde la celda elegida. Cada celda pegada completa lo mismo que si se
+// escribiera (descripción, SKU nuevo, cantidad destino): copiar una sola celda de Excel trae un salto de línea
+// al final y entraba por acá, así que la descripción del origen quedaba vacía.
+function pasteInto(grid: GridRow[], text: string, startRow: number, startCol: number, ctx: GridContext) {
   const next = grid.map((row) => [...row]);
   text.split(/\r?\n/).filter((line) => line.trim()).forEach((line, rowOffset) => {
     const rowIndex = startRow + rowOffset;
     while (next.length <= rowIndex) next.push(emptyRow());
     line.split("\t").forEach((value, colOffset) => {
       const col = startCol + colOffset;
-      if (col < COLUMNS.length) next[rowIndex][col] = value.trim();
+      if (col >= COLUMNS.length) return;
+      // Una descripción vacía en lo pegado no borra la que se completó con el código.
+      if (!value.trim() && COLUMNS[col].label.startsWith("Descripción")) return;
+      const before = next[rowIndex];
+      next[rowIndex] = autofillGridRow(ctx, before, before.map((cell, c) => (c === col ? value.trim() : cell)), col);
     });
   });
   return next;
@@ -419,7 +425,7 @@ export function PasajeSolicitudModal({
                               const text = event.clipboardData.getData("text");
                               if (!text.includes("\t") && !text.includes("\n")) return;
                               event.preventDefault();
-                              setGrid((current) => pasteInto(current, text, rowIndex, col));
+                              setGrid((current) => pasteInto(current, text, rowIndex, col, ctx));
                               setFileHash("");
                             }}
                             className={`h-8 w-full rounded-md border px-1.5 text-[11px] outline-none focus:bg-white ${warning ? "border-[#e0a23a] bg-[#fff7e6] focus:border-[#c98a1e]" : "border-transparent hover:border-[#dbe4ef] focus:border-[#7da4d3]"} ${col === 4 || col === 8 ? "text-right" : ""}`}
