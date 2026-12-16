@@ -14,6 +14,11 @@ export function proposalFormatFor(client: string) {
   return PROPOSAL_FORMATS.find((name) => name.toLowerCase() === wanted) ?? "";
 }
 
+// Incremento con el que arranca cada renglón según el cliente: a Banco de la Pampa siempre se le cotiza +10%.
+export function defaultAdjustmentPct(...clients: string[]) {
+  return clients.some((client) => /pampa/i.test(client)) ? 10 : 0;
+}
+
 export type QuoteCatalogProduct = {
   code: string;
   name: string;
@@ -58,7 +63,7 @@ export type QuoteLine = QuoteItem & {
   invalid: boolean;
 };
 
-export function newQuoteItem(product: QuoteCatalogProduct, marginPct: number): QuoteItem {
+export function newQuoteItem(product: QuoteCatalogProduct, marginPct: number, adjustmentPct = 0): QuoteItem {
   return {
     uniqueCode: product.code,
     product: product.name,
@@ -70,15 +75,15 @@ export function newQuoteItem(product: QuoteCatalogProduct, marginPct: number): Q
     freightNoVat: product.freightNoVat,
     vatRate: product.vatRate,
     marginPct,
-    adjustmentPct: 0,
+    adjustmentPct,
     custom: false,
   };
 }
 
-export function newCustomQuoteItem(marginPct: number): QuoteItem {
+export function newCustomQuoteItem(marginPct: number, adjustmentPct = 0): QuoteItem {
   return {
     uniqueCode: "", product: "", brand: "", supplier: "", category: "",
-    quantity: 1, costDg: 0, freightNoVat: 0, vatRate: 21, marginPct, adjustmentPct: 0, custom: true,
+    quantity: 1, costDg: 0, freightNoVat: 0, vatRate: 21, marginPct, adjustmentPct, custom: true,
   };
 }
 

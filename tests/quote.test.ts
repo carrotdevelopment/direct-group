@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanQuoteItems, newCustomQuoteItem, newQuoteItem, quoteLine, quoteTotals, type QuoteCatalogProduct } from "@/lib/quote";
+import { cleanQuoteItems, defaultAdjustmentPct, newCustomQuoteItem, newQuoteItem, quoteLine, quoteTotals, type QuoteCatalogProduct } from "@/lib/quote";
 import type { CostRate } from "@/lib/cost-structure-calculation";
 
 const product: QuoteCatalogProduct = {
@@ -48,6 +48,15 @@ describe("quoteLine", () => {
     expect(totals.totalNoVat).toBeCloseTo(3125, 0);
     expect(totals.profit).toBeCloseTo(625, 0);
     expect(totals.profitPct).toBeCloseTo(20, 1);
+  });
+});
+
+describe("defaultAdjustmentPct", () => {
+  it("a Pampa se le cotiza siempre +10%; al resto, sin incremento", () => {
+    expect(defaultAdjustmentPct("", "Pampa")).toBe(10);
+    expect(defaultAdjustmentPct("Banco de la Pampa", "")).toBe(10);
+    expect(defaultAdjustmentPct("Credicoop", "Credicoop")).toBe(0);
+    expect(newQuoteItem(product, 20, defaultAdjustmentPct("Pampa")).adjustmentPct).toBe(10);
   });
 });
 

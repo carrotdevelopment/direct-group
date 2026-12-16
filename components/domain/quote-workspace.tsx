@@ -7,7 +7,7 @@ import { PageHeader } from "@/components/domain/page-header";
 import { useOutsideClick } from "@/lib/use-outside-click";
 import { parseQuoteSheet, quoteItemsFromImport } from "@/lib/quote-import";
 import type { CostRate } from "@/lib/cost-structure-calculation";
-import { newCustomQuoteItem, newQuoteItem, PROPOSAL_FORMATS, proposalFormatFor, quoteLine, quoteTotals, type QuoteCatalogProduct, type QuoteItem } from "@/lib/quote";
+import { defaultAdjustmentPct, newCustomQuoteItem, newQuoteItem, PROPOSAL_FORMATS, proposalFormatFor, quoteLine, quoteTotals, type QuoteCatalogProduct, type QuoteItem } from "@/lib/quote";
 
 // Cotizar: una cotización desde cero, con productos de cualquier cliente (no hace falta que tengan código
 // cliente). El costo sale de Precios; las tasas, del cliente y canal que se elija. El precio de cada renglón sale del
@@ -158,6 +158,14 @@ export function QuoteWorkspace() {
       .slice(0, 40);
   }, [catalog, search]);
 
+  // Incremento con el que arrancan los renglones (Pampa: +10%). Al pasar a Pampa, los renglones sin incremento lo toman.
+  const defaultAdjustment = defaultAdjustmentPct(recipient, rateClient);
+  function applyClientAdjustment(nextRecipient: string, nextRateClient: string) {
+    const next = defaultAdjustmentPct(nextRecipient, nextRateClient);
+    if (next === defaultAdjustment || !next) return;
+    setItems((current) => current.map((item) => (item.adjustmentPct ? item : { ...item, adjustmentPct: next })));
+  }
+
   const touch = useCallback(() => { setDirty(true); setMessage(null); }, []);
 
   function updateItem(index: number, patch: Partial<QuoteItem>) {
@@ -167,12 +175,12 @@ export function QuoteWorkspace() {
 
   function addProduct(product: QuoteCatalogProduct) {
     if (inQuote.has(product.code.toLowerCase())) return;
-    setItems((current) => [...current, newQuoteItem(product, targetMargin)]);
+    setItems((current) => [...current, newQuoteItem(product, targetMargin, defaultAdjustment)]);
     touch();
   }
 
   function addCustomProduct() {
-    setItems((current) => [...current, newCustomQuoteItem(targetMargin)]);
+    setItems((current) => [...current, newCustomQuoteItem(targetMargin, defaultAdjustment)]);
     touch();
   }
 
@@ -190,7 +198,7 @@ export function QuoteWorkspace() {
       }
       if (!rows) throw new Error("No encontré la fila de títulos (Codigo Unico, CÓDIGO, PRODUCTO...) en ninguna hoja del Excel.");
       if (rows.length === 0) throw new Error("La planilla no tiene productos.");
-      const result = quoteItemsFromImport(rows, catalog, targetMargin, new Set(items.filter((item) => item.uniqueCode).map((item) => item.uniqueCode)));
+      const result = quoteItemsFromImport(rows, catalog, targetMargin, new Set(items.filter((item) => item.uniqueCode).map((item) => item.uniqueCode)), defaultAdjustment);
       if (result.items.length === 0) {
         setMessage({ kind: "ok", text: "Todos los productos de la planilla ya estaban en la cotización." });
         return;
@@ -399,6 +407,7 @@ export function QuoteWorkspace() {
               value={recipient}
               onChange={(e) => {
                 setRecipient(e.target.value);
+                applyClientAdjustment(e.target.value, rateClient);
                 const format = proposalFormatFor(e.target.value);
                 if (format) setExportFormat(format);
                 touch();
@@ -434,6 +443,7 @@ export function QuoteWorkspace() {
               onChange={(e) => {
                 const next = e.target.value;
                 setRateClient(next);
+                applyClientAdjustment(recipient, next);
                 if (proposalFormatFor(next) && !proposalFormatFor(recipient)) setExportFormat(proposalFormatFor(next));
                 setChannel(clients.find((client) => client.name === next)?.channels[0] ?? "");
                 touch();

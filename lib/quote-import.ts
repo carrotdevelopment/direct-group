@@ -99,6 +99,7 @@ export function quoteItemsFromImport(
   catalog: QuoteCatalogProduct[],
   marginPct: number,
   alreadyInQuote: Set<string> = new Set(),
+  adjustmentPct = 0,
 ): QuoteImportResult {
   const byCode = new Map(catalog.map((product) => [plain(product.code), product]));
   const seen = new Set([...alreadyInQuote].map(plain));
@@ -113,7 +114,7 @@ export function quoteItemsFromImport(
     // Un NUEVO (sin código cliente) que igual está en Productos se toma de Productos: trae costo y foto.
     const product = key ? byCode.get(key) : undefined;
     if (product) {
-      const item = newQuoteItem(product, marginPct);
+      const item = newQuoteItem(product, marginPct, adjustmentPct);
       result.items.push({
         ...item,
         costDg: positive(row.costDg) ?? item.costDg,
@@ -125,7 +126,7 @@ export function quoteItemsFromImport(
     }
     if (!isNew && key) result.notFound.push(row.uniqueCode);
     result.items.push({
-      ...newCustomQuoteItem(marginPct),
+      ...newCustomQuoteItem(marginPct, adjustmentPct),
       uniqueCode: row.uniqueCode,
       product: row.product || row.uniqueCode,
       supplier: row.supplier,
