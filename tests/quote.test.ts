@@ -51,6 +51,21 @@ describe("quoteLine", () => {
   });
 });
 
+describe("precio de Pampa (como su planilla)", () => {
+  it("PVB = PP s/IVA +10%, menos 10% de descuento, más el flete", () => {
+    // Auriculares TAH4209BK/00 de la planilla Enero Febrero Marzo: PP 74.999, costo 48.700,65, flete 23.000.
+    const item = { ...newQuoteItem({ ...product, publicPrice: 74999, costDg: 48700.65, freightNoVat: 23000 }, 30, 10) };
+    const line = quoteLine(item, [], { pampa: true });
+    expect(line.publicPricePlus).toBeCloseTo(82498.9, 1);
+    expect(line.publicPriceNoVat).toBeCloseTo(61982.64, 1);
+    expect(line.publicPriceNoVatPlus).toBeCloseTo(68180.9, 1);
+    expect(line.pvcNoVat).toBeCloseTo(84362.81, 1);
+    expect(line.markUp).toBeCloseTo(1.27, 2);
+    // Sin tasas, la ganancia es PVB menos costo y flete; el margen objetivo no se usa.
+    expect(line.profit).toBeCloseTo(84362.81 - 48700.65 - 23000, 0);
+  });
+});
+
 describe("defaultAdjustmentPct", () => {
   it("a Pampa se le cotiza siempre +10%; al resto, sin incremento", () => {
     expect(defaultAdjustmentPct("", "Pampa")).toBe(10);

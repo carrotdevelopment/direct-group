@@ -7,7 +7,7 @@ import { PageHeader } from "@/components/domain/page-header";
 import { useOutsideClick } from "@/lib/use-outside-click";
 import { parseQuoteSheet, quoteItemsFromImport } from "@/lib/quote-import";
 import type { CostRate } from "@/lib/cost-structure-calculation";
-import { defaultAdjustmentPct, newCustomQuoteItem, newQuoteItem, PROPOSAL_FORMATS, proposalFormatFor, quoteLine, quoteTotals, type QuoteCatalogProduct, type QuoteItem } from "@/lib/quote";
+import { defaultAdjustmentPct, isPampaQuote, newCustomQuoteItem, PAMPA_DISCOUNT_PCT, newQuoteItem, PROPOSAL_FORMATS, proposalFormatFor, quoteLine, quoteTotals, type QuoteCatalogProduct, type QuoteItem, type QuoteLine } from "@/lib/quote";
 
 // Cotizar: una cotización desde cero, con productos de cualquier cliente (no hace falta que tengan código
 // cliente). El costo sale de Precios; las tasas, del cliente y canal que se elija. El precio de cada renglón sale del
@@ -44,10 +44,13 @@ function parseNumber(raw: string) {
 
 const plain = (value: string) => value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
+const pctLabel = (value: number) => String(value).replace(".", ",");
+
+// Menos de 15% de margen (utilidad sobre el precio s/IVA) se marca en rojo.
+const LOW_MARGIN_PCT = 15;
+
 function profitColor(pct: number) {
-  if (pct < 0) return "text-[#b7433f]";
-  if (pct < 10) return "text-[#a66a00]";
-  return "text-[#1f7a4d]";
+  return pct < LOW_MARGIN_PCT ? "text-[#b7433f]" : "text-[#1f7a4d]";
 }
 
 // Celda numérica que se edita como texto y se aplica al salir (o con Enter).
@@ -142,7 +145,8 @@ export function QuoteWorkspace() {
     return () => { cancelled = true; };
   }, [ratesKey]);
 
-  const lines = useMemo(() => items.map((item) => quoteLine(item, rates)), [items, rates]);
+  const pampa = isPampaQuote(recipient, rateClient);
+  const lines = useMemo(() => items.map((item) => quoteLine(item, rates, { pampa })), [items, rates, pampa]);
   const totals = useMemo(() => quoteTotals(lines), [lines]);
   const publicPriceOf = useMemo(() => new Map(catalog.map((product) => [product.code.toLowerCase(), product.publicPrice])), [catalog]);
   const inQuote = useMemo(() => new Set(items.map((item) => item.uniqueCode.toLowerCase())), [items]);
@@ -265,9 +269,9 @@ export function QuoteWorkspace() {
     let changed = 0;
     setItems((current) => current.map((item) => {
       const product = item.custom ? undefined : byCode.get(item.uniqueCode.toLowerCase());
-      if (!product || (product.costDg === item.costDg && product.freightNoVat === item.freightNoVat && product.vatRate === item.vatRate)) return item;
+      if (!product || (product.costDg === item.costDg && product.freightNoVat === item.freightNoVat && product.vatRate === item.vatRate && (!product.publicPrice || product.publicPrice === item.publicPrice))) return item;
       changed += 1;
-      return { ...item, costDg: product.costDg, freightNoVat: product.freightNoVat, vatRate: product.vatRate };
+      return { ...item, costDg: product.costDg, freightNoVat: product.freightNoVat, vatRate: product.vatRate, publicPrice: product.publicPrice || item.publicPrice };
     }));
     touch();
     setMessage({ kind: "ok", text: changed ? `Se actualizaron ${changed} costo${changed > 1 ? "s" : ""} con lo último de Precios.` : "Los costos ya estaban al día." });
@@ -337,7 +341,7 @@ export function QuoteWorkspace() {
             pvcNoVat: line.pvcNoVat,
             vatRate: line.vatRate,
             freightNoVat: line.freightNoVat,
-            publicPrice: publicPriceOf.get(line.uniqueCode.toLowerCase()) ?? 0,
+            publicPrice: line.publicPrice || (publicPriceOf.get(line.uniqueCode.toLowerCase()) ?? 0),
           })),
         }),
       });
@@ -365,6 +369,23 @@ export function QuoteWorkspace() {
   const noCost = lines.filter((line) => !(line.costDg > 0)).length;
   const invalid = lines.filter((line) => line.invalid).length;
   const unnamed = lines.filter((line) => line.custom && !line.product.trim()).length;
+  const noPublicPrice = pampa ? lines.filter((line) => !(line.publicPrice > 0)).length : 0;
+  const costCell = (line: QuoteLine, index: number) => (
+    <NumberCell value={line.costDg} onChange={(value) => updateItem(index, { costDg: value })} className={`w-24 ${line.costDg > 0 ? "" : "border-[#e8b4b1] bg-[#fdf1f0]"}`} />
+  );
+  const freightCell = (line: QuoteLine, index: number) => (
+    <NumberCell value={line.freightNoVat} onChange={(value) => updateItem(index, { freightNoVat: value })} className="w-20" />
+  );
+  const vatCell = (line: QuoteLine, index: number) => (
+    <select value={String(line.vatRate)} onChange={(e) => updateItem(index, { vatRate: Number(e.target.value) })}
+      className="h-7 rounded border border-[#dbe4ef] bg-white px-1 text-[11px]">
+      {[...new Set([21, 10.5, 27, 0, line.vatRate])].map((rate) => <option key={rate} value={rate}>{String(rate).replace(".", ",")}%</option>)}
+    </select>
+  );
+  const adjustCell = (line: QuoteLine, index: number) => (
+    <NumberCell value={line.adjustmentPct} onChange={(value) => updateItem(index, { adjustmentPct: Math.max(-99, value) })}
+      className={`w-16 ${line.adjustmentPct > 0 ? "text-[#1f7a4d]" : line.adjustmentPct < 0 ? "text-[#b7433f]" : ""}`} suffix="%" />
+  );
   const textCell = "h-7 w-full rounded border border-[#dbe4ef] bg-white px-1.5 text-[11px]";
   const field = "mt-1 h-8 w-full rounded-lg border border-[#dbe4ef] bg-white px-2 text-[12px] font-normal";
 
@@ -462,6 +483,11 @@ export function QuoteWorkspace() {
                 {channels.map((name) => <option key={name}>{name}</option>)}
               </select>
             </label>
+          ) : pampa ? (
+            <div className="text-[11px] font-normal text-[#5a6a82]">
+              <span className="font-extrabold text-[#334b6b]">Precio Pampa</span>
+              <div className="mt-1">Precio Público +{pctLabel(defaultAdjustment)}%, −{PAMPA_DISCOUNT_PCT}% de descuento, + flete (sin margen objetivo)</div>
+            </div>
           ) : (
             <label>
               Margen objetivo
@@ -470,7 +496,7 @@ export function QuoteWorkspace() {
               </span>
             </label>
           )}
-          {channels.length > 0 && (
+          {channels.length > 0 && !pampa && (
             <label>
               Margen objetivo
               <span className="mt-1 flex items-center gap-1">
@@ -562,12 +588,13 @@ export function QuoteWorkspace() {
             {message.text}
           </div>
         )}
-        {(noCost > 0 || invalid > 0 || unnamed > 0) && (
+        {(noCost > 0 || invalid > 0 || unnamed > 0 || noPublicPrice > 0) && (
           <div className="mb-3 flex items-center gap-2 rounded-lg border border-[#f0d9a8] bg-[#fff8e8] px-3 py-2 text-[11px] text-[#7a5300]">
             <AlertTriangle size={13} />
             {[
               noCost > 0 ? `${noCost} producto${noCost > 1 ? "s" : ""} sin costo DG en Precios: escribilo en la tabla` : "",
               invalid > 0 ? `${invalid} con un margen que no se puede alcanzar con estas tasas` : "",
+              noPublicPrice > 0 ? `${noPublicPrice} sin precio público: el PVB queda solo con el flete` : "",
               unnamed > 0 ? `${unnamed} producto${unnamed > 1 ? "s" : ""} fuera de la base sin nombre (no se guarda${unnamed > 1 ? "n" : ""})` : "",
             ].filter(Boolean).join(" · ")}
           </div>
@@ -586,15 +613,41 @@ export function QuoteWorkspace() {
                   <th className="px-2 py-2 text-left">Producto</th>
                   <th className="px-2 py-2 text-left">Marca / proveedor</th>
                   <th className="px-2 py-2 text-right">Cant.</th>
-                  <th className="px-2 py-2 text-right">Costo DG s/IVA</th>
-                  <th className="px-2 py-2 text-right">Flete s/IVA</th>
-                  <th className="px-2 py-2 text-right">IVA</th>
-                  <th className="px-2 py-2 text-right" title="PVC s/IVA que deja el margen objetivo de la cotización">PVC base s/IVA</th>
-                  <th className="px-2 py-2 text-right" title="Positivo sube el precio, negativo es descuento (ej.: -10)">Incr. / desc.</th>
-                  <th className="px-2 py-2 text-right">PVC s/IVA</th>
-                  <th className="px-2 py-2 text-right">PVC c/IVA</th>
-                  <th className="px-2 py-2 text-right" title="Margen que queda con el incremento o descuento">Margen</th>
-                  <th className="px-2 py-2 text-right">Ganancia</th>
+                  {pampa ? (
+                    <>
+                      <th className="px-2 py-2 text-right" title="Con IVA, de Precios o de la planilla importada">Precio Público</th>
+                      <th className="px-2 py-2 text-right" title="Incremento sobre el Precio Público (Pampa: 10%)">Incr.</th>
+                      <th className="px-2 py-2 text-right">Precio Público +{pctLabel(defaultAdjustment)}%</th>
+                      <th className="px-2 py-2 text-right">IVA</th>
+                      <th className="px-2 py-2 text-right">PP s/IVA</th>
+                      <th className="px-2 py-2 text-right">PP s/IVA +{pctLabel(defaultAdjustment)}%</th>
+                      <th className="px-2 py-2 text-right" title={`PP s/IVA +${pctLabel(defaultAdjustment)}%, menos ${PAMPA_DISCOUNT_PCT}% de descuento, más el flete. Es el precio s/IVA de la propuesta.`}>PVB</th>
+                      <th className="px-2 py-2 text-right" title="PP s/IVA sobre el costo DG">Mark Up</th>
+                      <th className="px-2 py-2 text-right">Costo DG sin IVA</th>
+                      <th className="px-2 py-2 text-right">Flete DG</th>
+                    </>
+                  ) : (
+                    <>
+                      <th className="px-2 py-2 text-right">Costo DG s/IVA</th>
+                      <th className="px-2 py-2 text-right">Flete s/IVA</th>
+                      <th className="px-2 py-2 text-right">IVA</th>
+                      <th className="px-2 py-2 text-right" title="PVC s/IVA que deja el margen objetivo de la cotización">PVC base s/IVA</th>
+                      <th className="px-2 py-2 text-right" title="Positivo sube el precio, negativo es descuento (ej.: -10)">Incr. / desc.</th>
+                      <th className="px-2 py-2 text-right">PVC s/IVA</th>
+                      <th className="px-2 py-2 text-right">PVC c/IVA</th>
+                    </>
+                  )}
+                  {pampa ? (
+                    <>
+                      <th className="px-2 py-2 text-right" title="PVB menos costo DG, flete, seguro e impuestos (las tasas de Pampa)">Utilidad</th>
+                      <th className="px-2 py-2 text-right" title={`Utilidad sobre el PVB. Menos de ${LOW_MARGIN_PCT}% en rojo`}>%</th>
+                    </>
+                  ) : (
+                    <>
+                      <th className="px-2 py-2 text-right" title={`Margen que queda con el incremento o descuento. Menos de ${LOW_MARGIN_PCT}% en rojo`}>Margen</th>
+                      <th className="px-2 py-2 text-right">Ganancia</th>
+                    </>
+                  )}
                   <th className="px-2 py-2 text-right">Total c/IVA</th>
                   <th className="px-2 py-2" />
                 </tr>
@@ -638,29 +691,45 @@ export function QuoteWorkspace() {
                     <td className="px-2 py-1 text-right">
                       <NumberCell value={line.quantity} onChange={(value) => updateItem(index, { quantity: Math.max(0, Math.round(value)) })} className="w-14" integer />
                     </td>
-                    <td className="px-2 py-1 text-right">
-                      <NumberCell value={line.costDg} onChange={(value) => updateItem(index, { costDg: value })} className={`w-24 ${line.costDg > 0 ? "" : "border-[#e8b4b1] bg-[#fdf1f0]"}`} />
-                    </td>
-                    <td className="px-2 py-1 text-right">
-                      <NumberCell value={line.freightNoVat} onChange={(value) => updateItem(index, { freightNoVat: value })} className="w-20" />
-                    </td>
-                    <td className="px-2 py-1 text-right">
-                      <select value={String(line.vatRate)} onChange={(e) => updateItem(index, { vatRate: Number(e.target.value) })}
-                        className="h-7 rounded border border-[#dbe4ef] bg-white px-1 text-[11px]">
-                        {[...new Set([21, 10.5, 27, 0, line.vatRate])].map((rate) => <option key={rate} value={rate}>{String(rate).replace(".", ",")}%</option>)}
-                      </select>
-                    </td>
-                    <td className="px-2 py-1 text-right tabular-nums text-[#5a6a82]">{line.invalid ? "—" : money(line.basePvcNoVat)}</td>
-                    <td className="px-2 py-1 text-right">
-                      <NumberCell value={line.adjustmentPct} onChange={(value) => updateItem(index, { adjustmentPct: Math.max(-99, value) })}
-                        className={`w-16 ${line.adjustmentPct > 0 ? "text-[#1f7a4d]" : line.adjustmentPct < 0 ? "text-[#b7433f]" : ""}`} suffix="%" />
-                    </td>
-                    <td className="px-2 py-1 text-right tabular-nums">{line.invalid ? "—" : money(line.pvcNoVat)}</td>
-                    <td className="px-2 py-1 text-right font-bold tabular-nums text-[#10233f]">
-                      {line.invalid ? <span className="text-[#b7433f]">No alcanza</span> : money(line.pvcWithVatResult)}
-                    </td>
-                    <td className={`px-2 py-1 text-right font-bold tabular-nums ${profitColor(line.profitPct)}`}>{line.invalid ? "—" : `${money(line.profitPct)}%`}</td>
-                    <td className={`px-2 py-1 text-right tabular-nums ${profitColor(line.profitPct)}`}>{line.invalid ? "—" : money(line.profit)}</td>
+                    {pampa ? (
+                      <>
+                        <td className="px-2 py-1 text-right">
+                          <NumberCell value={line.publicPrice} onChange={(value) => updateItem(index, { publicPrice: Math.max(0, value) })} className={`w-24 ${line.publicPrice > 0 ? "" : "border-[#e8b4b1] bg-[#fdf1f0]"}`} />
+                        </td>
+                        <td className="px-2 py-1 text-right">{adjustCell(line, index)}</td>
+                        <td className="px-2 py-1 text-right tabular-nums">{money(line.publicPricePlus)}</td>
+                        <td className="px-2 py-1 text-right">{vatCell(line, index)}</td>
+                        <td className="px-2 py-1 text-right tabular-nums text-[#5a6a82]">{money(line.publicPriceNoVat)}</td>
+                        <td className="px-2 py-1 text-right tabular-nums">{money(line.publicPriceNoVatPlus)}</td>
+                        <td className="px-2 py-1 text-right font-bold tabular-nums text-[#10233f]">{money(line.pvcNoVat)}</td>
+                        <td className="px-2 py-1 text-right tabular-nums text-[#5a6a82]">{line.markUp ? money(line.markUp) : "—"}</td>
+                        <td className="px-2 py-1 text-right">{costCell(line, index)}</td>
+                        <td className="px-2 py-1 text-right">{freightCell(line, index)}</td>
+                      </>
+                    ) : (
+                      <>
+                        <td className="px-2 py-1 text-right">{costCell(line, index)}</td>
+                        <td className="px-2 py-1 text-right">{freightCell(line, index)}</td>
+                        <td className="px-2 py-1 text-right">{vatCell(line, index)}</td>
+                        <td className="px-2 py-1 text-right tabular-nums text-[#5a6a82]">{line.invalid ? "—" : money(line.basePvcNoVat)}</td>
+                        <td className="px-2 py-1 text-right">{adjustCell(line, index)}</td>
+                        <td className="px-2 py-1 text-right tabular-nums">{line.invalid ? "—" : money(line.pvcNoVat)}</td>
+                        <td className="px-2 py-1 text-right font-bold tabular-nums text-[#10233f]">
+                          {line.invalid ? <span className="text-[#b7433f]">No alcanza</span> : money(line.pvcWithVatResult)}
+                        </td>
+                      </>
+                    )}
+                    {pampa ? (
+                      <>
+                        <td className={`px-2 py-1 text-right tabular-nums ${profitColor(line.profitPct)}`}>{money(line.profit)}</td>
+                        <td className={`px-2 py-1 text-right font-bold tabular-nums ${profitColor(line.profitPct)}`}>{`${money(line.profitPct)}%`}</td>
+                      </>
+                    ) : (
+                      <>
+                        <td className={`px-2 py-1 text-right font-bold tabular-nums ${profitColor(line.profitPct)}`}>{line.invalid ? "—" : `${money(line.profitPct)}%`}</td>
+                        <td className={`px-2 py-1 text-right tabular-nums ${profitColor(line.profitPct)}`}>{line.invalid ? "—" : money(line.profit)}</td>
+                      </>
+                    )}
                     <td className="px-2 py-1 text-right font-bold tabular-nums">{line.invalid ? "—" : money(line.totalWithVat)}</td>
                     <td className="px-2 py-1 text-right">
                       <button type="button" onClick={() => { setItems((current) => current.filter((_, i) => i !== index)); touch(); }}
@@ -675,11 +744,30 @@ export function QuoteWorkspace() {
                 <tr>
                   <td colSpan={3} className="px-2 py-2">{lines.length} producto{lines.length > 1 ? "s" : ""}</td>
                   <td className="px-2 py-2 text-right tabular-nums">{lines.reduce((sum, line) => sum + line.quantity, 0)}</td>
-                  <td colSpan={5} />
-                  <td className="px-2 py-2 text-right tabular-nums">{money(totals.totalNoVat)}</td>
-                  <td />
-                  <td className={`px-2 py-2 text-right ${profitColor(totals.profitPct)}`}>{money(totals.profitPct)}%</td>
-                  <td className={`px-2 py-2 text-right tabular-nums ${profitColor(totals.profitPct)}`}>{money(totals.profit)}</td>
+                  {pampa ? (
+                    <>
+                      <td colSpan={6} />
+                      <td className="px-2 py-2 text-right tabular-nums">{money(totals.totalNoVat)}</td>
+                      <td colSpan={3} />
+                    </>
+                  ) : (
+                    <>
+                      <td colSpan={5} />
+                      <td className="px-2 py-2 text-right tabular-nums">{money(totals.totalNoVat)}</td>
+                      <td />
+                    </>
+                  )}
+                  {pampa ? (
+                    <>
+                      <td className={`px-2 py-2 text-right tabular-nums ${profitColor(totals.profitPct)}`}>{money(totals.profit)}</td>
+                      <td className={`px-2 py-2 text-right ${profitColor(totals.profitPct)}`}>{money(totals.profitPct)}%</td>
+                    </>
+                  ) : (
+                    <>
+                      <td className={`px-2 py-2 text-right ${profitColor(totals.profitPct)}`}>{money(totals.profitPct)}%</td>
+                      <td className={`px-2 py-2 text-right tabular-nums ${profitColor(totals.profitPct)}`}>{money(totals.profit)}</td>
+                    </>
+                  )}
                   <td className="px-2 py-2 text-right tabular-nums">{money(totals.totalWithVat)}</td>
                   <td />
                 </tr>
@@ -688,7 +776,10 @@ export function QuoteWorkspace() {
           </div>
         )}
         <p className="mt-2 text-[10px] text-[#8a9ab0]">
-          El PVC base sale del margen objetivo; el incremento o descuento lo mueve y el margen que queda se muestra. Ganancia por unidad; los totales de abajo, por la cantidad. El costo DG es el último informado en Precios; el flete, el criterio vigente del producto. Los dos se pueden cambiar solo para esta cotización.
+          {pampa
+            ? `Pampa: el PVB sale del Precio Público s/IVA +${pctLabel(defaultAdjustment)}%, menos ${PAMPA_DISCOUNT_PCT}% de descuento, más el flete; la ganancia es lo que queda después del costo y las tasas. `
+            : "El PVC base sale del margen objetivo; el incremento o descuento lo mueve y el margen que queda se muestra. "}
+          Ganancia por unidad; los totales de abajo, por la cantidad. El costo DG es el último informado en Precios; el flete, el criterio vigente del producto. Los dos se pueden cambiar solo para esta cotización.
         </p>
       </section>
     </>

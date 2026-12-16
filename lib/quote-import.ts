@@ -1,6 +1,6 @@
 // Importar a Cotizar una planilla de cotización en Excel (el formato de la de Banco de la Pampa): una fila de
 // títulos con "Codigo Unico", "CÓDIGO" (código cliente), "PRODUCTO", "PROVEEDOR", "CATEGORÍA", "IVA",
-// "Costo DG sin iva" y "FLETE DG". Las columnas se buscan por el título, no por la letra.
+// "Precio Público", "Costo DG sin iva" y "FLETE DG". Las columnas se buscan por el título, no por la letra.
 // Un código cliente "NUEVO" es un producto que no está en la plataforma: entra como producto fuera de la base,
 // solo para la cotización. Lo mismo pasa con un código único que no está en Productos.
 import { newCustomQuoteItem, newQuoteItem, type QuoteCatalogProduct, type QuoteItem } from "@/lib/quote";
@@ -15,6 +15,7 @@ export type QuoteImportRow = {
   costDg: number | null;
   freightNoVat: number | null;
   vatRate: number | null;
+  publicPrice: number | null;
 };
 
 const plain = (value: unknown) =>
@@ -29,6 +30,7 @@ const COLUMNS: Record<keyof Omit<QuoteImportRow, "row">, (title: string) => bool
   costDg: (title) => title.startsWith("costo dg"),
   freightNoVat: (title) => title.startsWith("flete"),
   vatRate: (title) => title === "iva",
+  publicPrice: (title) => title === "precio publico",
 };
 
 function number(value: unknown): number | null {
@@ -75,6 +77,7 @@ export function parseQuoteSheet(matrix: unknown[][]): QuoteImportRow[] | null {
       costDg: number(cell(cells, "costDg")),
       freightNoVat: number(cell(cells, "freightNoVat")),
       vatRate: vatPct(cell(cells, "vatRate")),
+      publicPrice: number(cell(cells, "publicPrice")),
     };
     if (row.uniqueCode || row.product) rows.push(row);
   });
@@ -93,7 +96,8 @@ export type QuoteImportResult = {
 
 const positive = (value: number | null) => (value !== null && value > 0 ? value : null);
 
-// Arma los renglones de la cotización. El costo y el flete de la planilla, si vienen, mandan sobre los de Precios.
+// Arma los renglones de la cotización. El costo, el flete y el precio público de la planilla, si vienen, mandan
+// sobre los de Precios.
 export function quoteItemsFromImport(
   rows: QuoteImportRow[],
   catalog: QuoteCatalogProduct[],
@@ -120,6 +124,7 @@ export function quoteItemsFromImport(
         costDg: positive(row.costDg) ?? item.costDg,
         freightNoVat: positive(row.freightNoVat) ?? item.freightNoVat,
         vatRate: row.vatRate ?? item.vatRate,
+        publicPrice: positive(row.publicPrice) ?? item.publicPrice,
       });
       result.fromCatalog += 1;
       continue;
@@ -134,6 +139,7 @@ export function quoteItemsFromImport(
       costDg: positive(row.costDg) ?? 0,
       freightNoVat: positive(row.freightNoVat) ?? 0,
       vatRate: row.vatRate ?? 21,
+      publicPrice: positive(row.publicPrice) ?? 0,
     });
     result.newProducts += 1;
   }
