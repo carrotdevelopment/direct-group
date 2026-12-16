@@ -133,7 +133,12 @@ function resolveSide(
     return { error: inactive ? `El código ${clientCode} (destino) no está vigente.` : `El código ${clientCode} (${label}) no está en Códigos cliente.` };
   }
   const byShipper = candidates.filter((code) => shipperClients.has(normalize(code.client)));
-  const pool = byShipper.length ? byShipper : candidates;
+  let pool = byShipper.length ? byShipper : candidates;
+  // Si el código está en varios clientes y solo uno lo tiene vigente, se usa ese (el resto son asignaciones viejas).
+  if (new Set(pool.map((code) => code.client)).size > 1) {
+    const activePool = pool.filter((code) => code.active);
+    if (new Set(activePool.map((code) => code.client)).size === 1) pool = activePool;
+  }
   const clients = [...new Set(pool.map((code) => code.client))];
   if (clients.length > 1) return { error: `El código ${clientCode} (${label}) está asignado a varios clientes: ${clients.join(", ")}.` };
   // Del mismo cliente puede haber varias asignaciones: se prefiere la vigente.

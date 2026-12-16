@@ -200,6 +200,16 @@ describe("shipper de Importados", () => {
     const [result] = resolveSolicitud([row({ fromShipper: "1247", fromClientCode: "imp-2026", toClientCode: "76-5006" })], codes, withImportados);
     expect(result).toMatchObject({ status: "ok", fromClient: "Importados", messages: [] });
   });
+
+  it("un código en dos clientes del shipper usa el que lo tiene vigente; si los dos están igual, es error", () => {
+    const withImportados = shippers.map((s) => (s.code === "1247" ? { ...s, clients: ["Credicoop", "Importados"] } : s));
+    const shared = [...codes, code("Importados", "IMP-3012", "gs146"), code("Credicoop", "IMP-3012", "gs146", false)];
+    const [result] = resolveSolicitud([row({ fromShipper: "1247", fromClientCode: "IMP-3012", toClientCode: "76-5006" })], shared, withImportados);
+    expect(result).toMatchObject({ status: "ok", fromClient: "Importados", messages: [] });
+    const bothInactive = [...codes, code("Importados", "IMP-3012", "gs146", false), code("Credicoop", "IMP-3012", "gs146", false)];
+    const [ambiguous] = resolveSolicitud([row({ fromShipper: "1247", fromClientCode: "IMP-3012", toClientCode: "76-5006" })], bothInactive, withImportados);
+    expect(ambiguous.status).toBe("error");
+  });
 });
 
 
