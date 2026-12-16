@@ -4,6 +4,15 @@
 // IVA y se calcula el margen).
 import { calculate, proposedPvcNoVat, round2, rowPriceRates, type CostRate } from "@/lib/cost-structure-calculation";
 
+// Clientes con formato propio de propuesta (lib/product-proposal-excel.ts). Cotizar deja elegir uno para el
+// Excel con fotos; sin elegir sale el formato general.
+export const PROPOSAL_FORMATS = ["Amex", "Credicoop", "Massalin", "Santander", "Umiles"];
+
+export function proposalFormatFor(client: string) {
+  const wanted = client.trim().toLowerCase();
+  return PROPOSAL_FORMATS.find((name) => name.toLowerCase() === wanted) ?? "";
+}
+
 export type QuoteCatalogProduct = {
   code: string;
   name: string;

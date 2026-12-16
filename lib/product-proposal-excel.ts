@@ -36,6 +36,8 @@ export type ProposalInput = {
   amexPct?: number;
   // false: siempre el formato general (Cotizar arma propuestas para cualquier destinatario).
   clientFormat?: boolean;
+  // Cliente cuyo formato se usa, si no es el mismo que client (Cotizar: el destinatario puede tener otro nombre).
+  layoutClient?: string;
 };
 
 const HEADERS = ["CÓDIGO", "Categoría", "Producto", "Modelo", "Marca", "PVB", "Descripción", "Imagen"];
@@ -206,7 +208,7 @@ const plusPct = (value: number, pct: number) => round2(value * (1 + pct / 100));
 const pctLabel = (pct: number) => String(pct).replace(".", ",");
 
 function clientLayout(input: ProposalInput): ClientLayout | null {
-  const client = input.client.trim().replace(/\s+/g, " ").toLowerCase();
+  const client = (input.layoutClient || input.client).trim().replace(/\s+/g, " ").toLowerCase();
   const title = input.title.trim();
   const validity = input.validity.trim();
   if (client === "amex") {
@@ -234,7 +236,7 @@ function clientLayout(input: ProposalInput): ClientLayout | null {
         { header: "Dto", width: 11.9 },
         { header: "Descripción", width: 44.3, value: (row) => row.description, wide: true },
         { header: "Foto", width: 30.7, image: true },
-        { header: "Stock", width: 8.6, value: (row) => num(row.stock) },
+        { header: "Stock", width: 8.6, value: (row) => row.stock ?? "" },
         { header: "Código unico", width: 21.7, value: (row) => row.model },
       ],
     };
@@ -335,7 +337,7 @@ function clientLayout(input: ProposalInput): ClientLayout | null {
         { header: "CATEGORIA", width: 20.7, value: (row) => row.category },
         { header: "Precio de Venta ", width: 11.6, value: (row) => num(row.pvcNoVat), format: '"$"\\ #,##0', fill: "FFC1E5F5", bold: true },
         { header: "DESCRIPCIÓN", width: 68.1, value: (row) => row.description, wide: true },
-        { header: "Stock Incial", width: 11.6, value: (row) => num(row.stock) },
+        { header: "Stock Incial", width: 11.6, value: (row) => row.stock ?? "" },
       ],
     };
   }

@@ -2,7 +2,8 @@ import { checkApiAccess, clientForbidden, currentClientScope } from "@/server/li
 import { inClientScope } from "@/lib/client-scope";
 import { NextResponse } from "next/server";
 import sharp from "sharp";
-import { readProductsFromPostgres } from "@/lib/postgres-replica-db";
+import { readClientCodesFromPostgres, readProductsFromPostgres } from "@/lib/postgres-replica-db";
+import { proposalFormatFor } from "@/lib/quote";
 import { readImageSource } from "@/lib/product-image-files";
 import {
   buildProductProposalWorkbook,
@@ -58,6 +59,8 @@ export async function POST(request: Request) {
     items?: ProposalItem[];
     // Cotizar: el destinatario puede ser cualquiera (no un cliente de la lista) y los productos, de cualquier cliente.
     quote?: boolean;
+    // Cotizar: cliente cuyo formato de propuesta se usa (Amex, Credicoop...). Vacío: el formato general.
+    format?: string;
     amexPct?: number;
   } | null;
   const client = body?.client?.trim() ?? "";
@@ -76,14 +79,19 @@ export async function POST(request: Request) {
     );
   }
 
+  const format = body?.quote ? proposalFormatFor(body?.format ?? "") : "";
   const products = await readProductsFromPostgres();
+  // Cotizar no tiene código cliente: con un formato elegido, sale el código activo de ese cliente (o NUEVO).
+  const formatCodes = format
+    ? new Map((await readClientCodesFromPostgres(format)).filter((code) => code.active && !code.voidedAt).map((code) => [normalizeCode(code.uniqueCode), code.clientCode]))
+    : null;
   const byCode = new Map(products.map((product) => [normalizeCode(product.code), product]));
 
   const rows: ProposalRow[] = await Promise.all(
     items.map(async (item) => {
       const product = byCode.get(normalizeCode(item.uniqueCode ?? ""));
       return {
-        clientCode: item.clientCode?.trim() ?? "",
+        clientCode: formatCodes ? formatCodes.get(normalizeCode(item.uniqueCode ?? "")) ?? "" : item.clientCode?.trim() ?? "",
         category: product?.category || item.category?.trim() || "",
         product: item.product?.trim() || product?.name || "",
         model: product?.supplierCode || "",
@@ -107,7 +115,8 @@ export async function POST(request: Request) {
     validity: body?.validity?.trim() ?? "",
     rows: sortProposalRows(rows),
     amexPct: optionalNumber(body?.amexPct),
-    clientFormat: !body?.quote,
+    clientFormat: !body?.quote || !!format,
+    layoutClient: format || undefined,
   });
   const fileName = proposalFileName(client, title);
   const missingImages = rows.filter((row) => !row.image).length;

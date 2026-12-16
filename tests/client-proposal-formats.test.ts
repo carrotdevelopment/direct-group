@@ -59,4 +59,19 @@ describe("propuesta con el formato de cada cliente", () => {
     const quote = await read(await buildProductProposalWorkbook({ client: "Amex", title: "", validity: "", rows: [row], clientFormat: false }));
     expect(quote.getCell("A5").value).toBe("CÓDIGO");
   });
+  it("Cotizar: con un formato elegido sale el de ese cliente aunque el destinatario tenga otro nombre", async () => {
+    const { stock: _stock, ...noStock } = row;
+    const sheet = await read(await buildProductProposalWorkbook({
+      client: "Superclub Santander", layoutClient: "Umiles", title: "", validity: "", rows: [{ ...noStock, clientCode: "" }], clientFormat: true,
+    }));
+    expect(sheet.getRow(1).values).toEqual([, "SKU", "PRODUCTO", "MODELO", "MARCA", "CATEGORIA", "Precio de Venta ", "DESCRIPCIÓN", "Stock Incial"]);
+    const values = sheet.getRow(2).values as unknown[];
+    expect(values[1]).toBe("NUEVO");
+    expect(values[8] ?? "").toBe("");
+  });
+
+  it("Cotizar sin formato: el general aunque el destinatario sea un cliente con formato propio", async () => {
+    const sheet = await read(await buildProductProposalWorkbook({ client: "Amex", title: "", validity: "", rows: [row], clientFormat: false }));
+    expect(sheet.getRow(5).values).toEqual([, "CÓDIGO", "Categoría", "Producto", "Modelo", "Marca", "PVB", "Descripción", "Imagen"]);
+  });
 });

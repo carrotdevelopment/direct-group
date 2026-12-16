@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/domain/page-header";
 import { useOutsideClick } from "@/lib/use-outside-click";
 import type { CostRate } from "@/lib/cost-structure-calculation";
-import { newQuoteItem, quoteLine, quoteTotals, type QuoteCatalogProduct, type QuoteItem } from "@/lib/quote";
+import { newQuoteItem, PROPOSAL_FORMATS, proposalFormatFor, quoteLine, quoteTotals, type QuoteCatalogProduct, type QuoteItem } from "@/lib/quote";
 
 // Cotizar: una cotización desde cero, con productos de cualquier cliente (no hace falta que tengan código
 // cliente). El costo sale de Precios; las tasas, del cliente y canal que se elija.
@@ -89,6 +89,10 @@ export function QuoteWorkspace() {
   const [loadedRates, setLoadedRates] = useState<{ key: string; rates: CostRate[] }>({ key: "", rates: [] });
   const [saving, setSaving] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  // Formato del Excel con fotos: el de un cliente (Amex, Credicoop...) o el general. No se guarda con la
+  // cotización: se propone el del cliente de las tasas.
+  const [exportFormat, setExportFormat] = useState("");
+  const [amexPct, setAmexPct] = useState(0);
 
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -136,6 +140,7 @@ export function QuoteWorkspace() {
 
   const lines = useMemo(() => items.map((item) => quoteLine(item, rates)), [items, rates]);
   const totals = useMemo(() => quoteTotals(lines), [lines]);
+  const publicPriceOf = useMemo(() => new Map(catalog.map((product) => [product.code.toLowerCase(), product.publicPrice])), [catalog]);
   const inQuote = useMemo(() => new Set(items.map((item) => item.uniqueCode.toLowerCase())), [items]);
 
   const matches = useMemo(() => {
@@ -172,6 +177,7 @@ export function QuoteWorkspace() {
     setQuoteId(null);
     setTitle("");
     setRecipient("");
+    setExportFormat("");
     setValidity(MONTHS[new Date().getMonth()]);
     setTargetMargin(DEFAULT_MARGIN);
     setItems([]);
@@ -187,6 +193,7 @@ export function QuoteWorkspace() {
     setTitle(quote.title);
     setRecipient(quote.recipient);
     setRateClient(quote.rateClient);
+    setExportFormat(proposalFormatFor(quote.recipient) || proposalFormatFor(quote.rateClient));
     setChannel(quote.channel);
     setValidity(quote.validity);
     setTargetMargin(quote.targetMargin ?? DEFAULT_MARGIN);
@@ -258,7 +265,9 @@ export function QuoteWorkspace() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           quote: true,
-          client: recipient.trim() || rateClient || "Cotización",
+          format: exportFormat,
+          ...(exportFormat === "Amex" ? { amexPct } : {}),
+          client: recipient.trim() || exportFormat || rateClient || "Cotización",
           title,
           validity,
           items: lines.map((line) => ({
@@ -267,6 +276,10 @@ export function QuoteWorkspace() {
             product: line.product,
             category: line.category,
             price: line.pvcWithVatResult,
+            pvcNoVat: line.pvcNoVat,
+            vatRate: line.vatRate,
+            freightNoVat: line.freightNoVat,
+            publicPrice: publicPriceOf.get(line.uniqueCode.toLowerCase()) ?? 0,
           })),
         }),
       });
@@ -330,8 +343,34 @@ export function QuoteWorkspace() {
           </label>
           <label>
             Para (cliente)
-            <input value={recipient} onChange={(e) => { setRecipient(e.target.value); touch(); }} maxLength={120} placeholder="A quién se le cotiza" className={field} />
+            <input
+              value={recipient}
+              onChange={(e) => {
+                setRecipient(e.target.value);
+                const format = proposalFormatFor(e.target.value);
+                if (format) setExportFormat(format);
+                touch();
+              }}
+              maxLength={120}
+              placeholder="A quién se le cotiza"
+              className={field}
+            />
           </label>
+          <label title="El Excel con fotos sale con las columnas y el estilo de la propuesta de ese cliente, con su código cliente (o NUEVO).">
+            Formato del Excel
+            <select value={exportFormat} onChange={(e) => setExportFormat(e.target.value)} className={field}>
+              <option value="">General</option>
+              {PROPOSAL_FORMATS.map((name) => <option key={name}>{name}</option>)}
+            </select>
+          </label>
+          {exportFormat === "Amex" && (
+            <label title="Porcentaje que se suma al PPS y al PVC s/IVA en la propuesta de Amex">
+              % Amex
+              <span className="mt-1 flex items-center gap-1">
+                <NumberCell value={amexPct} onChange={(value) => setAmexPct(value)} className="w-20" suffix="%" />
+              </span>
+            </label>
+          )}
           <label>
             Vigencia
             <input value={validity} onChange={(e) => { setValidity(e.target.value); touch(); }} maxLength={60} className={field} />
@@ -343,6 +382,7 @@ export function QuoteWorkspace() {
               onChange={(e) => {
                 const next = e.target.value;
                 setRateClient(next);
+                if (proposalFormatFor(next) && !proposalFormatFor(recipient)) setExportFormat(proposalFormatFor(next));
                 setChannel(clients.find((client) => client.name === next)?.channels[0] ?? "");
                 touch();
               }}
@@ -436,7 +476,7 @@ export function QuoteWorkspace() {
             Actualizar costos
           </Button>
           <Button type="button" variant="secondary" size="sm" onClick={() => void downloadProposal()} disabled={items.length === 0 || downloading} className="h-8 text-[11px]"
-            title="Propuesta en Excel con fotos y el precio con IVA de cada producto">
+            title={exportFormat ? `Propuesta en Excel con el formato de ${exportFormat}` : "Propuesta en Excel con fotos y el precio con IVA de cada producto"}>
             <Download size={13} /> {downloading ? "Armando..." : "Excel con fotos"}
           </Button>
           {quoteId && (
