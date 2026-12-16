@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Download, FilePlus2, PackagePlus, Plus, Save, Search, Trash2, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, Download, FilePlus2, FileUp, PackagePlus, Plus, Save, Search, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/domain/page-header";
 import { useOutsideClick } from "@/lib/use-outside-click";
+import { parseQuoteSheet, quoteItemsFromImport } from "@/lib/quote-import";
 import type { CostRate } from "@/lib/cost-structure-calculation";
 import { newCustomQuoteItem, newQuoteItem, PROPOSAL_FORMATS, proposalFormatFor, quoteLine, quoteTotals, type QuoteCatalogProduct, type QuoteItem } from "@/lib/quote";
 
@@ -95,6 +96,8 @@ export function QuoteWorkspace() {
   const [exportFormat, setExportFormat] = useState("");
   const [amexPct, setAmexPct] = useState(0);
 
+  const importInput = useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = useState(false);
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const closeSearch = useCallback(() => setSearchOpen(false), []);
@@ -171,6 +174,43 @@ export function QuoteWorkspace() {
   function addCustomProduct() {
     setItems((current) => [...current, newCustomQuoteItem(targetMargin)]);
     touch();
+  }
+
+  // Planilla de cotización en Excel (formato de la de Banco de la Pampa): suma sus productos a la cotización.
+  async function importExcel(file: File) {
+    setImporting(true);
+    setMessage(null);
+    try {
+      const XLSX = await import("xlsx");
+      const workbook = XLSX.read(await file.arrayBuffer(), { type: "array" });
+      let rows: ReturnType<typeof parseQuoteSheet> = null;
+      for (const name of workbook.SheetNames) {
+        rows = parseQuoteSheet(XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[name], { header: 1, defval: "", raw: true }));
+        if (rows) break;
+      }
+      if (!rows) throw new Error("No encontré la fila de títulos (Codigo Unico, CÓDIGO, PRODUCTO...) en ninguna hoja del Excel.");
+      if (rows.length === 0) throw new Error("La planilla no tiene productos.");
+      const result = quoteItemsFromImport(rows, catalog, targetMargin, new Set(items.filter((item) => item.uniqueCode).map((item) => item.uniqueCode)));
+      if (result.items.length === 0) {
+        setMessage({ kind: "ok", text: "Todos los productos de la planilla ya estaban en la cotización." });
+        return;
+      }
+      setItems((current) => [...current, ...result.items]);
+      if (!title.trim()) setTitle(file.name.replace(/\.xlsx?$/i, "").slice(0, 80));
+      touch();
+      setMessage({
+        kind: "ok",
+        text: [
+          `Se importaron ${result.items.length} producto${result.items.length > 1 ? "s" : ""}: ${result.fromCatalog} de la base y ${result.newProducts} fuera de la base.`,
+          result.notFound.length ? `No están en Productos y entraron como fuera de la base: ${result.notFound.join(", ")}.` : "",
+          result.skipped ? `${result.skipped} ya estaba${result.skipped > 1 ? "n" : ""} en la cotización o repetido${result.skipped > 1 ? "s" : ""}.` : "",
+        ].filter(Boolean).join(" "),
+      });
+    } catch (error) {
+      setMessage({ kind: "error", text: error instanceof Error ? error.message : "No pude leer el Excel." });
+    } finally {
+      setImporting(false);
+    }
   }
 
   // El margen objetivo es la base de todos los renglones; el incremento o descuento de cada uno se mantiene.
@@ -479,6 +519,12 @@ export function QuoteWorkspace() {
               </div>
             )}
           </div>
+          <input ref={importInput} type="file" accept=".xlsx,.xls" className="hidden"
+            onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void importExcel(file); }} />
+          <Button type="button" variant="secondary" size="sm" onClick={() => importInput.current?.click()} disabled={loading || importing} className="h-8 text-[11px]"
+            title="Suma los productos de una planilla de cotización (formato Banco de la Pampa). Los de código NUEVO que no están en la base entran como fuera de la base.">
+            <FileUp size={13} /> {importing ? "Importando..." : "Importar Excel"}
+          </Button>
           <Button type="button" variant="secondary" size="sm" onClick={addCustomProduct} disabled={loading} className="h-8 text-[11px]"
             title="Agrega un renglón para un producto que no está en la base: se escriben a mano el nombre y el costo">
             <PackagePlus size={13} /> Producto fuera de la base
