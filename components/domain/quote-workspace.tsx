@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Download, FilePlus2, FileUp, PackagePlus, Plus, Save, Search, Trash2, X } from "lucide-react";
+import { AlertTriangle, Download, FilePlus2, FileSpreadsheet, FileUp, PackagePlus, Plus, Save, Search, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/domain/page-header";
 import { useOutsideClick } from "@/lib/use-outside-click";
@@ -315,6 +315,72 @@ export function QuoteWorkspace() {
     setMessage({ kind: "ok", text: "Cotización eliminada." });
   }
 
+  // Excel de trabajo: las mismas columnas de la tabla (las de la planilla en Pampa), con números, sin formato de propuesta.
+  async function downloadTable() {
+    if (lines.length === 0) return;
+    const XLSX = await import("xlsx");
+    const r2 = (value: number) => Math.round(value * 100) / 100;
+    const plus = pctLabel(defaultAdjustment);
+    const base = (line: QuoteLine) => ({
+      "Código único": line.uniqueCode,
+      Producto: line.product,
+      Marca: line.brand,
+      Proveedor: line.supplier,
+      Categoría: line.category,
+      "Fuera de la base": line.custom ? "Sí" : "",
+      Cantidad: line.quantity,
+    });
+    const rows = lines.map((line) => pampa
+      ? {
+          ...base(line),
+          "Precio Público": r2(line.publicPrice),
+          "Incr. %": line.adjustmentPct,
+          [`Precio Público +${plus}%`]: line.publicPricePlus,
+          "IVA %": line.vatRate,
+          "PP s/IVA": line.publicPriceNoVat,
+          [`PP s/IVA +${plus}%`]: line.publicPriceNoVatPlus,
+          PVB: line.pvcNoVat,
+          "Mark Up": line.markUp || "",
+          "Costo DG sin IVA": r2(line.costDg),
+          "Flete DG": r2(line.freightNoVat),
+          Utilidad: line.profit,
+          "%": line.profitPct / 100,
+          "PVB c/IVA": line.pvcWithVatResult,
+          "Total c/IVA": line.totalWithVat,
+        }
+      : {
+          ...base(line),
+          "Costo DG s/IVA": r2(line.costDg),
+          "Flete s/IVA": r2(line.freightNoVat),
+          "IVA %": line.vatRate,
+          "PVC base s/IVA": line.invalid ? "" : line.basePvcNoVat,
+          "Incr. / desc. %": line.adjustmentPct,
+          "PVC s/IVA": line.invalid ? "" : line.pvcNoVat,
+          "PVC c/IVA": line.invalid ? "" : line.pvcWithVatResult,
+          Margen: line.invalid ? "" : line.profitPct / 100,
+          Ganancia: line.invalid ? "" : line.profit,
+          "Total c/IVA": line.invalid ? "" : line.totalWithVat,
+        });
+    const sheet = XLSX.utils.json_to_sheet(rows);
+    const headers = Object.keys(rows[0]);
+    sheet["!cols"] = headers.map((header) => ({ wch: header === "Producto" ? 50 : Math.max(10, header.length + 2) }));
+    // Formato de número: porcentajes y montos.
+    const range = XLSX.utils.decode_range(sheet["!ref"]!);
+    headers.forEach((header, col) => {
+      const format = header === "%" || header === "Margen" ? "0.00%" : header === "Mark Up" ? "0.00" : /precio|pp |pvb|pvc|costo|flete|utilidad|ganancia|total/i.test(header) ? "#,##0.00" : null;
+      if (!format) return;
+      for (let row = 1; row <= range.e.r; row += 1) {
+        const cell = sheet[XLSX.utils.encode_cell({ r: row, c: col })];
+        if (cell && typeof cell.v === "number") cell.z = format;
+      }
+    });
+    if (sheet["!ref"]) sheet["!autofilter"] = { ref: sheet["!ref"] };
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, sheet, "Cotización");
+    const name = (title.trim() || "Cotización").replace(/[\\/:*?"<>|]/g, " ").slice(0, 80);
+    XLSX.writeFile(book, `${name}.xlsx`);
+  }
+
   // La misma propuesta en Excel con fotos de Estructura de costos, con el precio con IVA de cada renglón.
   async function downloadProposal() {
     if (lines.length === 0 || downloading) return;
@@ -568,6 +634,10 @@ export function QuoteWorkspace() {
           <Button type="button" variant="secondary" size="sm" onClick={refreshCosts} disabled={items.length === 0} className="h-8 text-[11px]"
             title="Trae el último costo DG, flete e IVA de Precios">
             Actualizar costos
+          </Button>
+          <Button type="button" variant="secondary" size="sm" onClick={() => void downloadTable()} disabled={items.length === 0} className="h-8 text-[11px]"
+            title="La tabla de la cotización en Excel, con todas sus columnas (sin fotos ni formato de propuesta)">
+            <FileSpreadsheet size={13} /> Excel
           </Button>
           <Button type="button" variant="secondary" size="sm" onClick={() => void downloadProposal()} disabled={items.length === 0 || downloading} className="h-8 text-[11px]"
             title={exportFormat ? `Propuesta en Excel con el formato de ${exportFormat}` : "Propuesta en Excel con fotos y el precio con IVA de cada producto"}>
