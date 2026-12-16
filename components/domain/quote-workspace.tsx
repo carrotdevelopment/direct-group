@@ -1,15 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Download, FilePlus2, Plus, Save, Search, Trash2, X } from "lucide-react";
+import { AlertTriangle, Download, FilePlus2, PackagePlus, Plus, Save, Search, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/domain/page-header";
 import { useOutsideClick } from "@/lib/use-outside-click";
 import type { CostRate } from "@/lib/cost-structure-calculation";
-import { newQuoteItem, PROPOSAL_FORMATS, proposalFormatFor, quoteLine, quoteTotals, type QuoteCatalogProduct, type QuoteItem } from "@/lib/quote";
+import { newCustomQuoteItem, newQuoteItem, PROPOSAL_FORMATS, proposalFormatFor, quoteLine, quoteTotals, type QuoteCatalogProduct, type QuoteItem } from "@/lib/quote";
 
 // Cotizar: una cotización desde cero, con productos de cualquier cliente (no hace falta que tengan código
-// cliente). El costo sale de Precios; las tasas, del cliente y canal que se elija.
+// cliente). El costo sale de Precios; las tasas, del cliente y canal que se elija. El precio de cada renglón sale del
+// margen objetivo y se mueve con un incremento o descuento en %; el margen resultante solo se muestra.
 
 type QuoteClient = { name: string; channels: string[] };
 type SavedQuote = {
@@ -167,9 +168,16 @@ export function QuoteWorkspace() {
     touch();
   }
 
-  function applyMarginToAll() {
-    setItems((current) => current.map((item) => ({ ...item, mode: "margin", marginPct: targetMargin })));
+  function addCustomProduct() {
+    setItems((current) => [...current, newCustomQuoteItem(targetMargin)]);
     touch();
+  }
+
+  // El margen objetivo es la base de todos los renglones; el incremento o descuento de cada uno se mantiene.
+  function changeTargetMargin(value: number) {
+    setTargetMargin(value);
+    setItems((current) => current.map((item) => ({ ...item, marginPct: value })));
+    if (items.length) touch();
   }
 
   function startNew() {
@@ -196,8 +204,9 @@ export function QuoteWorkspace() {
     setExportFormat(proposalFormatFor(quote.recipient) || proposalFormatFor(quote.rateClient));
     setChannel(quote.channel);
     setValidity(quote.validity);
-    setTargetMargin(quote.targetMargin ?? DEFAULT_MARGIN);
-    setItems(quote.items);
+    const margin = quote.targetMargin ?? DEFAULT_MARGIN;
+    setTargetMargin(margin);
+    setItems(quote.items.map((item) => ({ ...item, marginPct: margin })));
     setDirty(false);
     setMessage(null);
   }
@@ -207,7 +216,7 @@ export function QuoteWorkspace() {
     const byCode = new Map(catalog.map((product) => [product.code.toLowerCase(), product]));
     let changed = 0;
     setItems((current) => current.map((item) => {
-      const product = byCode.get(item.uniqueCode.toLowerCase());
+      const product = item.custom ? undefined : byCode.get(item.uniqueCode.toLowerCase());
       if (!product || (product.costDg === item.costDg && product.freightNoVat === item.freightNoVat && product.vatRate === item.vatRate)) return item;
       changed += 1;
       return { ...item, costDg: product.costDg, freightNoVat: product.freightNoVat, vatRate: product.vatRate };
@@ -272,6 +281,7 @@ export function QuoteWorkspace() {
           validity,
           items: lines.map((line) => ({
             uniqueCode: line.uniqueCode,
+            brand: line.brand,
             clientCode: line.uniqueCode,
             product: line.product,
             category: line.category,
@@ -306,6 +316,8 @@ export function QuoteWorkspace() {
 
   const noCost = lines.filter((line) => !(line.costDg > 0)).length;
   const invalid = lines.filter((line) => line.invalid).length;
+  const unnamed = lines.filter((line) => line.custom && !line.product.trim()).length;
+  const textCell = "h-7 w-full rounded border border-[#dbe4ef] bg-white px-1.5 text-[11px]";
   const field = "mt-1 h-8 w-full rounded-lg border border-[#dbe4ef] bg-white px-2 text-[12px] font-normal";
 
   return (
@@ -404,7 +416,7 @@ export function QuoteWorkspace() {
             <label>
               Margen objetivo
               <span className="mt-1 flex items-center gap-1">
-                <NumberCell value={targetMargin} onChange={(value) => setTargetMargin(value)} className="w-20" suffix="%" />
+                <NumberCell value={targetMargin} onChange={changeTargetMargin} className="w-20" suffix="%" />
               </span>
             </label>
           )}
@@ -412,7 +424,7 @@ export function QuoteWorkspace() {
             <label>
               Margen objetivo
               <span className="mt-1 flex items-center gap-1">
-                <NumberCell value={targetMargin} onChange={(value) => setTargetMargin(value)} className="w-20" suffix="%" />
+                <NumberCell value={targetMargin} onChange={changeTargetMargin} className="w-20" suffix="%" />
               </span>
             </label>
           )}
@@ -467,9 +479,9 @@ export function QuoteWorkspace() {
               </div>
             )}
           </div>
-          <Button type="button" variant="secondary" size="sm" onClick={applyMarginToAll} disabled={items.length === 0} className="h-8 text-[11px]"
-            title="Pone el margen objetivo en todos los renglones (y los pasa a cotizar por margen)">
-            Margen {money(targetMargin)}% a todos
+          <Button type="button" variant="secondary" size="sm" onClick={addCustomProduct} disabled={loading} className="h-8 text-[11px]"
+            title="Agrega un renglón para un producto que no está en la base: se escriben a mano el nombre y el costo">
+            <PackagePlus size={13} /> Producto fuera de la base
           </Button>
           <Button type="button" variant="secondary" size="sm" onClick={refreshCosts} disabled={items.length === 0} className="h-8 text-[11px]"
             title="Trae el último costo DG, flete e IVA de Precios">
@@ -494,23 +506,24 @@ export function QuoteWorkspace() {
             {message.text}
           </div>
         )}
-        {(noCost > 0 || invalid > 0) && (
+        {(noCost > 0 || invalid > 0 || unnamed > 0) && (
           <div className="mb-3 flex items-center gap-2 rounded-lg border border-[#f0d9a8] bg-[#fff8e8] px-3 py-2 text-[11px] text-[#7a5300]">
             <AlertTriangle size={13} />
             {[
               noCost > 0 ? `${noCost} producto${noCost > 1 ? "s" : ""} sin costo DG en Precios: escribilo en la tabla` : "",
               invalid > 0 ? `${invalid} con un margen que no se puede alcanzar con estas tasas` : "",
+              unnamed > 0 ? `${unnamed} producto${unnamed > 1 ? "s" : ""} fuera de la base sin nombre (no se guarda${unnamed > 1 ? "n" : ""})` : "",
             ].filter(Boolean).join(" · ")}
           </div>
         )}
 
         {items.length === 0 ? (
           <div className="rounded-xl border border-dashed border-[#dbe4ef] px-4 py-10 text-center text-[12px] text-[#5a6a82]">
-            Buscá productos arriba para armar la cotización. Pueden ser de cualquier cliente y no hace falta que tengan código cliente.
+            Buscá productos arriba para armar la cotización. Pueden ser de cualquier cliente y no hace falta que tengan código cliente. Si no está en la base, usá "Producto fuera de la base".
           </div>
         ) : (
           <div className="overflow-auto rounded-xl border border-[#dbe4ef]">
-            <table className="w-full min-w-[1200px] border-collapse text-[11px]">
+            <table className="w-full min-w-[1350px] border-collapse text-[11px]">
               <thead className="bg-[#f3f7fc] text-[10px] uppercase tracking-wide text-[#5a6a82]">
                 <tr>
                   <th className="px-2 py-2 text-left">Código único</th>
@@ -520,10 +533,11 @@ export function QuoteWorkspace() {
                   <th className="px-2 py-2 text-right">Costo DG s/IVA</th>
                   <th className="px-2 py-2 text-right">Flete s/IVA</th>
                   <th className="px-2 py-2 text-right">IVA</th>
-                  <th className="px-2 py-2 text-center">Cotizar por</th>
-                  <th className="px-2 py-2 text-right">Margen</th>
+                  <th className="px-2 py-2 text-right" title="PVC s/IVA que deja el margen objetivo de la cotización">PVC base s/IVA</th>
+                  <th className="px-2 py-2 text-right" title="Positivo sube el precio, negativo es descuento (ej.: -10)">Incr. / desc.</th>
                   <th className="px-2 py-2 text-right">PVC s/IVA</th>
                   <th className="px-2 py-2 text-right">PVC c/IVA</th>
+                  <th className="px-2 py-2 text-right" title="Margen que queda con el incremento o descuento">Margen</th>
                   <th className="px-2 py-2 text-right">Ganancia</th>
                   <th className="px-2 py-2 text-right">Total c/IVA</th>
                   <th className="px-2 py-2" />
@@ -531,16 +545,40 @@ export function QuoteWorkspace() {
               </thead>
               <tbody>
                 {lines.map((line, index) => (
-                  <tr key={line.uniqueCode || index} className="border-t border-[#eef2f7] hover:bg-[#fafcff]">
-                    <td className="px-2 py-1 font-bold text-[#10233f]">{line.uniqueCode}</td>
-                    <td className="max-w-[280px] px-2 py-1">
-                      <div className="truncate" title={line.product}>{line.product}</div>
-                      {line.category && <div className="truncate text-[10px] text-[#8a9ab0]">{line.category}</div>}
-                    </td>
-                    <td className="max-w-[180px] px-2 py-1 text-[#5a6a82]">
-                      <div className="truncate">{line.brand || "—"}</div>
-                      <div className="truncate text-[10px] text-[#8a9ab0]">{line.supplier}</div>
-                    </td>
+                  <tr key={line.custom ? `custom-${index}` : line.uniqueCode || index} className={`border-t border-[#eef2f7] ${line.custom ? "bg-[#fffbf0]" : "hover:bg-[#fafcff]"}`}>
+                    {line.custom ? (
+                      <>
+                        <td className="px-2 py-1">
+                          <input value={line.uniqueCode} onChange={(e) => updateItem(index, { uniqueCode: e.target.value })} maxLength={60}
+                            placeholder="Código (opcional)" className={`${textCell} w-28`} />
+                          <div className="mt-0.5 text-[9px] font-bold uppercase tracking-wide text-[#a66a00]">Fuera de la base</div>
+                        </td>
+                        <td className="min-w-[200px] px-2 py-1">
+                          <input value={line.product} onChange={(e) => updateItem(index, { product: e.target.value })} maxLength={300}
+                            placeholder="Nombre del producto" className={`${textCell} ${line.product.trim() ? "" : "border-[#e8b4b1] bg-[#fdf1f0]"}`} />
+                          <input value={line.category} onChange={(e) => updateItem(index, { category: e.target.value })} maxLength={120}
+                            placeholder="Categoría" className={`${textCell} mt-0.5 h-6 text-[10px]`} />
+                        </td>
+                        <td className="min-w-[140px] px-2 py-1">
+                          <input value={line.brand} onChange={(e) => updateItem(index, { brand: e.target.value })} maxLength={120}
+                            placeholder="Marca" className={textCell} />
+                          <input value={line.supplier} onChange={(e) => updateItem(index, { supplier: e.target.value })} maxLength={120}
+                            placeholder="Proveedor" className={`${textCell} mt-0.5 h-6 text-[10px]`} />
+                        </td>
+                      </>
+                    ) : (
+                      <>
+                        <td className="px-2 py-1 font-bold text-[#10233f]">{line.uniqueCode}</td>
+                        <td className="max-w-[280px] px-2 py-1">
+                          <div className="truncate" title={line.product}>{line.product}</div>
+                          {line.category && <div className="truncate text-[10px] text-[#8a9ab0]">{line.category}</div>}
+                        </td>
+                        <td className="max-w-[180px] px-2 py-1 text-[#5a6a82]">
+                          <div className="truncate">{line.brand || "—"}</div>
+                          <div className="truncate text-[10px] text-[#8a9ab0]">{line.supplier}</div>
+                        </td>
+                      </>
+                    )}
                     <td className="px-2 py-1 text-right">
                       <NumberCell value={line.quantity} onChange={(value) => updateItem(index, { quantity: Math.max(0, Math.round(value)) })} className="w-14" integer />
                     </td>
@@ -556,33 +594,16 @@ export function QuoteWorkspace() {
                         {[...new Set([21, 10.5, 27, 0, line.vatRate])].map((rate) => <option key={rate} value={rate}>{String(rate).replace(".", ",")}%</option>)}
                       </select>
                     </td>
-                    <td className="px-2 py-1 text-center">
-                      <div className="inline-flex overflow-hidden rounded-lg border border-[#dbe4ef]">
-                        {(["margin", "price"] as const).map((mode) => (
-                          <button
-                            key={mode}
-                            type="button"
-                            onClick={() => updateItem(index, mode === "price"
-                              ? { mode, pvcWithVat: line.pvcWithVat || line.pvcWithVatResult }
-                              : { mode, marginPct: line.mode === "price" ? Math.round(line.profitPct * 100) / 100 : line.marginPct })}
-                            className={`px-2 py-0.5 text-[10px] font-bold ${line.mode === mode ? "bg-[#1d5fa8] text-white" : "bg-white text-[#334b6b] hover:bg-[#edf4fc]"}`}
-                          >
-                            {mode === "margin" ? "Margen" : "Precio"}
-                          </button>
-                        ))}
-                      </div>
-                    </td>
-                    <td className={`px-2 py-1 text-right font-bold ${profitColor(line.profitPct)}`}>
-                      {line.mode === "margin"
-                        ? <NumberCell value={line.marginPct} onChange={(value) => updateItem(index, { marginPct: value })} className="w-16" suffix="%" />
-                        : `${money(line.profitPct)}%`}
+                    <td className="px-2 py-1 text-right tabular-nums text-[#5a6a82]">{line.invalid ? "—" : money(line.basePvcNoVat)}</td>
+                    <td className="px-2 py-1 text-right">
+                      <NumberCell value={line.adjustmentPct} onChange={(value) => updateItem(index, { adjustmentPct: Math.max(-99, value) })}
+                        className={`w-16 ${line.adjustmentPct > 0 ? "text-[#1f7a4d]" : line.adjustmentPct < 0 ? "text-[#b7433f]" : ""}`} suffix="%" />
                     </td>
                     <td className="px-2 py-1 text-right tabular-nums">{line.invalid ? "—" : money(line.pvcNoVat)}</td>
                     <td className="px-2 py-1 text-right font-bold tabular-nums text-[#10233f]">
-                      {line.mode === "price"
-                        ? <NumberCell value={line.pvcWithVat} onChange={(value) => updateItem(index, { pvcWithVat: value })} className="w-24" />
-                        : line.invalid ? <span className="text-[#b7433f]">No alcanza</span> : money(line.pvcWithVatResult)}
+                      {line.invalid ? <span className="text-[#b7433f]">No alcanza</span> : money(line.pvcWithVatResult)}
                     </td>
+                    <td className={`px-2 py-1 text-right font-bold tabular-nums ${profitColor(line.profitPct)}`}>{line.invalid ? "—" : `${money(line.profitPct)}%`}</td>
                     <td className={`px-2 py-1 text-right tabular-nums ${profitColor(line.profitPct)}`}>{line.invalid ? "—" : money(line.profit)}</td>
                     <td className="px-2 py-1 text-right font-bold tabular-nums">{line.invalid ? "—" : money(line.totalWithVat)}</td>
                     <td className="px-2 py-1 text-right">
@@ -598,10 +619,10 @@ export function QuoteWorkspace() {
                 <tr>
                   <td colSpan={3} className="px-2 py-2">{lines.length} producto{lines.length > 1 ? "s" : ""}</td>
                   <td className="px-2 py-2 text-right tabular-nums">{lines.reduce((sum, line) => sum + line.quantity, 0)}</td>
-                  <td colSpan={4} />
-                  <td className={`px-2 py-2 text-right ${profitColor(totals.profitPct)}`}>{money(totals.profitPct)}%</td>
+                  <td colSpan={5} />
                   <td className="px-2 py-2 text-right tabular-nums">{money(totals.totalNoVat)}</td>
                   <td />
+                  <td className={`px-2 py-2 text-right ${profitColor(totals.profitPct)}`}>{money(totals.profitPct)}%</td>
                   <td className={`px-2 py-2 text-right tabular-nums ${profitColor(totals.profitPct)}`}>{money(totals.profit)}</td>
                   <td className="px-2 py-2 text-right tabular-nums">{money(totals.totalWithVat)}</td>
                   <td />
@@ -611,7 +632,7 @@ export function QuoteWorkspace() {
           </div>
         )}
         <p className="mt-2 text-[10px] text-[#8a9ab0]">
-          Ganancia por unidad; los totales de abajo, por la cantidad. El costo DG es el último informado en Precios; el flete, el criterio vigente del producto. Los dos se pueden cambiar solo para esta cotización.
+          El PVC base sale del margen objetivo; el incremento o descuento lo mueve y el margen que queda se muestra. Ganancia por unidad; los totales de abajo, por la cantidad. El costo DG es el último informado en Precios; el flete, el criterio vigente del producto. Los dos se pueden cambiar solo para esta cotización.
         </p>
       </section>
     </>

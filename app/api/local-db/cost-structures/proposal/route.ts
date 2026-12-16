@@ -16,7 +16,7 @@ import {
 export const runtime = "nodejs";
 
 type ProposalItem = {
-  uniqueCode?: string; clientCode?: string; product?: string; category?: string; price?: number;
+  uniqueCode?: string; clientCode?: string; product?: string; category?: string; brand?: string; price?: number;
   // Para los formatos propios de cada cliente (Amex, Credicoop).
   publicPrice?: number; vatRate?: number; freightNoVat?: number; pvcNoVat?: number; stock?: number;
 };
@@ -95,7 +95,7 @@ export async function POST(request: Request) {
         category: product?.category || item.category?.trim() || "",
         product: item.product?.trim() || product?.name || "",
         model: product?.supplierCode || "",
-        brand: product?.brand || "",
+        brand: product?.brand || item.brand?.trim() || "",
         price: Number.isFinite(Number(item.price)) ? Number(item.price) : 0,
         description: product?.description?.trim() || "",
         image: await loadImage(product?.imageUrl),

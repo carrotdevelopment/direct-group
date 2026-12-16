@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanQuoteItems, newQuoteItem, quoteLine, quoteTotals, type QuoteCatalogProduct } from "@/lib/quote";
+import { cleanQuoteItems, newCustomQuoteItem, newQuoteItem, quoteLine, quoteTotals, type QuoteCatalogProduct } from "@/lib/quote";
 import type { CostRate } from "@/lib/cost-structure-calculation";
 
 const product: QuoteCatalogProduct = {
@@ -23,10 +23,20 @@ describe("quoteLine", () => {
     expect(line.profitPct).toBeCloseTo(30, 0);
   });
 
-  it("por precio: calcula el margen desde el PVC con IVA", () => {
-    const line = quoteLine({ ...newQuoteItem(product, 0), mode: "price", pvcWithVat: 1512.5 }, []);
-    expect(line.pvcNoVat).toBeCloseTo(1250, 2);
-    expect(line.profitPct).toBeCloseTo(20, 1);
+  it("el incremento o descuento mueve el PVC base y el margen que queda se recalcula", () => {
+    const up = quoteLine({ ...newQuoteItem(product, 20), adjustmentPct: 10 }, []);
+    expect(up.basePvcNoVat).toBeCloseTo(1250, 1);
+    expect(up.pvcNoVat).toBeCloseTo(1375, 1);
+    expect(up.profitPct).toBeCloseTo((375 / 1375) * 100, 1);
+    const down = quoteLine({ ...newQuoteItem(product, 20), adjustmentPct: -20 }, []);
+    expect(down.pvcNoVat).toBeCloseTo(1000, 1);
+    expect(down.profitPct).toBeCloseTo(0, 1);
+  });
+
+  it("un producto fuera de la base se cotiza con el costo escrito a mano", () => {
+    const line = quoteLine({ ...newCustomQuoteItem(20), product: "Mate", costDg: 800 }, []);
+    expect(line.custom).toBe(true);
+    expect(line.pvcNoVat).toBeCloseTo(1000, 1);
   });
 
   it("los totales van por la cantidad", () => {
@@ -43,9 +53,10 @@ describe("quoteLine", () => {
 
 describe("cleanQuoteItems", () => {
   it("descarta basura y completa valores", () => {
-    const items = cleanQuoteItems([null, { uniqueCode: " A1 ", quantity: "3", mode: "price", pvcWithVat: "100" }, {}, "x"]);
-    expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ uniqueCode: "A1", quantity: 3, mode: "price", pvcWithVat: 100, vatRate: 21 });
+    const items = cleanQuoteItems([null, { uniqueCode: " A1 ", quantity: "3", adjustmentPct: "-5" }, {}, "x", { custom: true, product: " Mate ", costDg: "800" }, { custom: true, product: "" }]);
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({ uniqueCode: "A1", quantity: 3, adjustmentPct: -5, vatRate: 21, custom: false });
+    expect(items[1]).toMatchObject({ uniqueCode: "", product: "Mate", costDg: 800, custom: true });
     expect(cleanQuoteItems("nada")).toEqual([]);
   });
 });

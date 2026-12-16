@@ -1,7 +1,8 @@
 // Cotizar (Estructura de costos): una cotización armada desde cero con productos de cualquier cliente, sin código
 // cliente. El costo sale de Precios (el último costo DG informado de cada producto) y las tasas, del cliente y canal
-// que se elija. Cada renglón se cotiza por margen (la plataforma calcula el PVC) o por precio (se escribe el PVC con
-// IVA y se calcula el margen).
+// que se elija. El PVC de cada renglón sale del margen objetivo de la cotización y se mueve con un incremento
+// (positivo) o un descuento (negativo) en %; el margen que queda se muestra, no se edita. Se pueden sumar
+// productos que no están en la base (custom), escribiendo a mano el nombre y el costo.
 import { calculate, proposedPvcNoVat, round2, rowPriceRates, type CostRate } from "@/lib/cost-structure-calculation";
 
 // Clientes con formato propio de propuesta (lib/product-proposal-excel.ts). Cotizar deja elegir uno para el
@@ -37,13 +38,16 @@ export type QuoteItem = {
   costDg: number;
   freightNoVat: number;
   vatRate: number;
-  mode: "margin" | "price";
+  // Margen objetivo con el que se calcula el PVC base (el de la cotización).
   marginPct: number;
-  // Solo en modo precio: el PVC con IVA que se escribió.
-  pvcWithVat: number;
+  // Incremento (+) o descuento (−) sobre el PVC base, en %.
+  adjustmentPct: number;
+  // Producto que no está en la base: nombre, marca y costo se escriben a mano.
+  custom: boolean;
 };
 
 export type QuoteLine = QuoteItem & {
+  basePvcNoVat: number;
   pvcNoVat: number;
   pvcWithVatResult: number;
   totalCost: number;
@@ -65,9 +69,16 @@ export function newQuoteItem(product: QuoteCatalogProduct, marginPct: number): Q
     costDg: product.costDg,
     freightNoVat: product.freightNoVat,
     vatRate: product.vatRate,
-    mode: "margin",
     marginPct,
-    pvcWithVat: 0,
+    adjustmentPct: 0,
+    custom: false,
+  };
+}
+
+export function newCustomQuoteItem(marginPct: number): QuoteItem {
+  return {
+    uniqueCode: "", product: "", brand: "", supplier: "", category: "",
+    quantity: 1, costDg: 0, freightNoVat: 0, vatRate: 21, marginPct, adjustmentPct: 0, custom: true,
   };
 }
 
@@ -79,20 +90,16 @@ export function quoteLine(item: QuoteItem, rates: CostRate[]): QuoteLine {
   const vatRate = finite(item.vatRate, 21);
   const costDg = finite(item.costDg);
   const freight = finite(item.freightNoVat);
-  let pvcNoVat: number;
-  let invalid = false;
-  if (item.mode === "price") {
-    pvcNoVat = round2(finite(item.pvcWithVat) / (1 + vatRate / 100));
-  } else {
-    const proposed = proposedPvcNoVat(costDg, freight, finite(item.marginPct), costoItems, rowPriceRates({ vatRate }, precioItems));
-    invalid = proposed === null;
-    pvcNoVat = proposed ?? 0;
-  }
+  const proposed = proposedPvcNoVat(costDg, freight, finite(item.marginPct), costoItems, rowPriceRates({ vatRate }, precioItems));
+  const invalid = proposed === null;
+  const basePvcNoVat = proposed ?? 0;
+  const pvcNoVat = Math.max(0, round2(basePvcNoVat * (1 + finite(item.adjustmentPct) / 100)));
   const calc = calculate({ publicPrice: 0, vatRate, costDgNoVat: costDg, freightNoVat: freight, pvcNoVat }, costoItems, precioItems);
   const pvcWithVatResult = round2(pvcNoVat * (1 + vatRate / 100));
   const quantity = Math.max(0, finite(item.quantity, 1));
   return {
     ...item,
+    basePvcNoVat,
     pvcNoVat,
     pvcWithVatResult,
     totalCost: calc.totalCost,
@@ -131,9 +138,9 @@ export function cleanQuoteItems(value: unknown): QuoteItem[] {
       costDg: num(raw.costDg),
       freightNoVat: num(raw.freightNoVat),
       vatRate: num(raw.vatRate, 21),
-      mode: raw.mode === "price" ? ("price" as const) : ("margin" as const),
       marginPct: num(raw.marginPct),
-      pvcWithVat: num(raw.pvcWithVat),
+      adjustmentPct: Math.max(-99, num(raw.adjustmentPct)),
+      custom: raw.custom === true,
     }))
     .filter((item) => item.uniqueCode || item.product)
     .slice(0, 300);
