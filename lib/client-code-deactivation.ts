@@ -1,5 +1,6 @@
-// Antes de desactivar códigos cliente: los que tienen stock (o unidades comprometidas en pasajes abiertos) no se
-// desactivan, para que el stock no quede en un código que ya no se usa. Primero hay que pasarlo o ajustarlo.
+// Antes de desactivar códigos cliente se revisa el stock: los que tienen (o tienen unidades comprometidas en
+// pasajes abiertos) se pueden desactivar igual, pero se avisa en la confirmación porque ese stock queda en un
+// código que ya no se usa.
 export type CodeStockInfo = { real: number; reserved: number; available: number };
 
 export function splitByStock<T extends { clientCode: string }>(codes: T[], stocks: Record<string, CodeStockInfo | undefined>) {
@@ -15,12 +16,13 @@ export function splitByStock<T extends { clientCode: string }>(codes: T[], stock
   return { allowed, blocked };
 }
 
-export function blockedMessage(blocked: { code: { clientCode: string }; real: number; reserved: number }[]) {
+export function stockWarning(blocked: { code: { clientCode: string }; real: number; reserved: number }[]) {
   if (blocked.length === 0) return "";
   const list = blocked
     .slice(0, 15)
     .map(({ code, real, reserved }) => `${code.clientCode} (stock ${real}${reserved ? `, ${reserved} en pasajes abiertos` : ""})`)
     .join(", ");
   const more = blocked.length > 15 ? ` y ${blocked.length - 15} más` : "";
-  return `No se ${blocked.length === 1 ? "desactiva" : "desactivan"} ${blocked.length === 1 ? "el código" : `${blocked.length} códigos`} con stock: ${list}${more}. Pasá o ajustá ese stock primero.`;
+  const one = blocked.length === 1;
+  return `${one ? "Este código tiene" : `${blocked.length} códigos tienen`} stock: ${list}${more}. Si ${one ? "lo desactivás" : "los desactivás"}, ese stock queda en ${one ? "un código inactivo" : "códigos inactivos"}: conviene pasarlo o ajustarlo.`;
 }

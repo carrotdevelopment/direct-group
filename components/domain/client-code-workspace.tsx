@@ -8,13 +8,13 @@ import {
   useRef,
   useState,
 } from "react";
-import { ClipboardPaste } from "lucide-react";
+import { AlertTriangle, ClipboardPaste } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/domain/page-header";
 import { MasterChangesButton } from "@/components/domain/master-changes-button";
 import { CODE_TYPE_LABEL, CODE_TYPES, type CodeType, usesCodeType } from "@/lib/code-type";
 import { inClientScope, useClientScope } from "@/lib/use-client-scope";
-import { blockedMessage, splitByStock, type CodeStockInfo } from "@/lib/client-code-deactivation";
+import { splitByStock, stockWarning, type CodeStockInfo } from "@/lib/client-code-deactivation";
 
 type Mapping = {
   id: string;
@@ -77,6 +77,8 @@ type PendingState = {
   source: "assignment" | "history";
   // Credicoop: si los códigos nuevos son de la planilla regular o la especial.
   codeType?: CodeType;
+  // Códigos que se desactivan con stock: se avisa, pero se puede confirmar igual.
+  warning?: string;
 };
 
 // Credicoop es un solo cliente: si el código es de la planilla regular o la especial se elige en "Tipo"
@@ -915,7 +917,7 @@ export function ClientCodeWorkspace() {
     }
   }
 
-  // Desactivar uno o varios códigos: antes se revisa el stock y los que tienen no se desactivan.
+  // Desactivar uno o varios códigos: antes se revisa el stock y, si alguno tiene, se avisa en la confirmación.
   async function reviewHistoryDeactivation(list: Mapping[]) {
     const candidates = list.filter((mapping) => mapping.active && !mapping.voidedAt);
     if (candidates.length === 0) return;
@@ -943,12 +945,11 @@ export function ClientCodeWorkspace() {
     } finally {
       setCheckingStock(false);
     }
-    const { allowed, blocked } = splitByStock(candidates, stocks);
-    setHistoryActionError(blockedMessage(blocked));
-    if (allowed.length === 0) return;
-    const ids = new Set(allowed.map((mapping) => mapping.id));
+    const { blocked } = splitByStock(candidates, stocks);
+    const ids = new Set(candidates.map((mapping) => mapping.id));
     setPending({
-      changes: allowed.map((mapping) => ({
+      warning: stockWarning(blocked) || undefined,
+      changes: candidates.map((mapping) => ({
         kind: "deactivated",
         uniqueCode: mapping.uniqueCode,
         clientCode: mapping.clientCode,
@@ -1831,6 +1832,12 @@ export function ClientCodeWorkspace() {
                 })()}
               </div>
             </div>
+            {pending.warning && (
+              <div className="mx-6 mt-4 flex gap-2 rounded-xl border border-[#f0c36d] bg-[#fff7e6] px-3 py-2 text-[12px] font-semibold text-[#7a4b00]">
+                <AlertTriangle size={15} className="mt-0.5 shrink-0" />
+                <span>{pending.warning}</span>
+              </div>
+            )}
 
             <div className="max-h-72 overflow-y-auto">
               <table className="w-full text-[11px]">
