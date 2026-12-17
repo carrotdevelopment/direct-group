@@ -242,6 +242,27 @@ export const URBANO_TEMPLATES: Record<string, UrbanoTemplate> = {
   },
 };
 
+// Shippers que en Urbano suben una sola planilla con los pasajes de todos sus clientes, con el nombre de
+// archivo del cliente que va acá: el 1247 tiene los códigos de Credicoop y los de Importados.
+const SHARED_SHEET_SHIPPERS: Record<string, string> = { "1247": "Credicoop" };
+
+export function sharedSheetClient(shipper: string) {
+  return SHARED_SHEET_SHIPPERS[shipper.trim()] ?? null;
+}
+
+// Planillas de egresos de un grupo de pasajes: una por shipper y cliente de origen, o una por shipper si
+// ese shipper sube todo junto (entonces el cliente es la lista de clientes: "Credicoop + Importados").
+export function urbanoOrigins(rows: { fromShipper: string; fromClient: string }[]) {
+  const origins = new Map<string, { shipper: string; clients: string[]; count: number }>();
+  for (const row of rows) {
+    const key = sharedSheetClient(row.fromShipper) ? row.fromShipper.trim() : `${row.fromShipper}|${row.fromClient}`;
+    const current = origins.get(key) ?? { shipper: row.fromShipper, clients: [], count: 0 };
+    if (!current.clients.includes(row.fromClient)) current.clients.push(row.fromClient);
+    origins.set(key, { ...current, count: current.count + 1 });
+  }
+  return [...origins.values()].map(({ shipper, clients, count }) => ({ shipper, client: clients.sort().join(" + "), count }));
+}
+
 export function urbanoTemplate(shipper: string) {
   return URBANO_TEMPLATES[shipper.trim()] ?? null;
 }

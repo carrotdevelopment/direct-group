@@ -6,7 +6,7 @@ import { canSeePasaje, type PasajeActor } from "@/lib/module-access";
 import { PasajeAjusteError } from "@/lib/pasajes-ajustes-db";
 import {
   certificateBase, certificatePrefix, nextCertificateNumber, requestFileName, requestRows, URBANO_ID_DATE_COLUMN, urbanoIdSheet, urbanoTemplate, urbanoTemplateFileName, urbanoTemplateSheet,
-  urbanoUploadFileName, urbanoUploadSheet, type ExportPasaje,
+  sharedSheetClient, urbanoOrigins, urbanoUploadFileName, urbanoUploadSheet, type ExportPasaje,
 } from "@/lib/pasaje-export";
 import { buildRequestWorkbook } from "@/lib/pasaje-request-workbook";
 import { readRequestTemplate } from "@/lib/pasaje-request-template";
@@ -87,14 +87,7 @@ const ACTIVE = { not: "rejected" };
 
 // Shippers y clientes de origen de un grupo de pasajes, con cuántos pasajes tiene cada uno.
 function originsOf(rows: ExportPasaje[], outside: Set<string>) {
-  const origins = new Map<string, { shipper: string; client: string; count: number }>();
-  for (const row of rows) {
-    if (outside.has(row.fromShipper.trim().toLowerCase())) continue;
-    const key = `${row.fromShipper}|${row.fromClient}`;
-    const current = origins.get(key) ?? { shipper: row.fromShipper, client: row.fromClient, count: 0 };
-    origins.set(key, { ...current, count: current.count + 1 });
-  }
-  return [...origins.values()];
+  return urbanoOrigins(rows.filter((row) => !outside.has(row.fromShipper.trim().toLowerCase())));
 }
 const order = [{ sourceRow: "asc" as const }, { createdAt: "asc" as const }];
 
@@ -174,7 +167,10 @@ async function pasajesExcel(
     return { fileName: requestFileName(requestDate), bytes: Buffer.from(bytes) };
   }
   if (format !== "urbano" && format !== "urbano-id") throw new PasajeAjusteError("Formato inválido.");
-  const chosen = pasajes.filter((pasaje, index) => rows[index].fromShipper === shipper && same(pasaje.fromClient, client));
+  // Si el shipper sube todo junto (1247: Credicoop e Importados) van todos sus pasajes, cada uno con su certificado.
+  const shared = sharedSheetClient(shipper);
+  const chosen = pasajes.filter((pasaje, index) => rows[index].fromShipper === shipper && (shared !== null || same(pasaje.fromClient, client)));
+  if (shared) client = shared;
   if (chosen.length === 0) throw new PasajeAjusteError("No hay pasajes de ese shipper y cliente.", 404);
   const selected = (await assignUrbanoCertificates(chosen, dateOf, shipper)).map((pasaje) => toExport(pasaje, shipperOf));
   const template = format === "urbano" ? urbanoTemplate(shipper) : null;

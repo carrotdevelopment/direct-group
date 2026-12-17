@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   certificate, certificateBase, certificatePrefix, nextCertificateNumber, excelSerial, requestFileName, urbanoIdSheet, urbanoTemplate, urbanoTemplateFileName, urbanoTemplateSheet,
-  urbanoUploadFileName, urbanoUploadSheet, type ExportPasaje,
+  urbanoOrigins, urbanoUploadFileName, urbanoUploadSheet, type ExportPasaje,
 } from "@/lib/pasaje-export";
 
 const pasaje: ExportPasaje = {
@@ -120,5 +120,22 @@ describe("Excel de pasajes para Urbano", () => {
       expect(urbanoIdSheet([withId], "2026-11-12")[1][0]).toBe("PAS1211AMEX5");
       expect(urbanoTemplateSheet(urbanoTemplate("1258")!, [withId], "2026-11-12")[1][3]).toBe("PAS1211AMEX5");
     });
+  });
+});
+
+describe("urbanoOrigins", () => {
+  it("el shipper 1247 sale en una sola planilla con Credicoop e Importados; el resto, una por cliente", () => {
+    const rows = [
+      { fromShipper: "1247", fromClient: "Importados" },
+      { fromShipper: "1247", fromClient: "Credicoop" },
+      { fromShipper: "1247", fromClient: "Credicoop" },
+      { fromShipper: "1955", fromClient: "Producteca" },
+      { fromShipper: "1955", fromClient: "Comafi" },
+    ];
+    expect(urbanoOrigins(rows)).toEqual([
+      { shipper: "1247", client: "Credicoop + Importados", count: 3 },
+      { shipper: "1955", client: "Producteca", count: 1 },
+      { shipper: "1955", client: "Comafi", count: 1 },
+    ]);
   });
 });
