@@ -59,6 +59,16 @@ function money(value: number) {
   }).format(Number.isFinite(value) ? value : 0);
 }
 
+// Tab baja a la celda de abajo y Shift+Tab sube, como en la columna del Excel (la celda guarda al salir).
+function moveInformadoFocus(from: HTMLInputElement, step: 1 | -1) {
+  const inputs = Array.from(document.querySelectorAll<HTMLInputElement>("input[data-informado]"));
+  const next = inputs[inputs.indexOf(from) + step];
+  if (!next) return false;
+  next.focus();
+  next.select();
+  return true;
+}
+
 // Vacío = sin informar. Guarda al salir de la celda o con Enter; Escape deshace.
 // Acepta un número, una cuenta ("73-15") o un movimiento sobre lo que hay ("+6", "-15"), como en el Excel.
 function InformadoInput({ label, title, value, onSave, onError }: {
@@ -84,7 +94,9 @@ function InformadoInput({ label, title, value, onSave, onError }: {
       value={draft ?? value ?? ""}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
+      data-informado=""
       onKeyDown={(e) => {
+        if (e.key === "Tab" && moveInformadoFocus(e.currentTarget, e.shiftKey ? -1 : 1)) e.preventDefault();
         if (e.key === "Enter") e.currentTarget.blur();
         if (e.key === "Escape") setDraft(null);
       }}
@@ -750,7 +762,8 @@ export function StockWorkspace() {
         return (
           <td key={key} className={`border-b border-[#e8eef5] ${tint} px-1 py-1`}>
             <div className="flex items-center gap-1">
-              {row.reportedHistory?.[0] && <InformadoMoveBadge move={row.reportedHistory[0]} onOpen={() => setHistoryRow(row)} />}
+              {/* En Credicoop no se muestra cuánto se movió el último cambio (pedido de ellas). */}
+              {row.reportedHistory?.[0] && !/credicoop/i.test(client) && <InformadoMoveBadge move={row.reportedHistory[0]} onOpen={() => setHistoryRow(row)} />}
               <InformadoInput
                 label={`Stock informado de ${row.clientCode}`}
                 title={informadoTitle(row)}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowRightLeft, Check, ChevronDown, FileSpreadsheet, MapPin, Pencil, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { readDraft, saveDraft } from "@/lib/browser-draft";
@@ -65,6 +65,19 @@ function pasajeStatusLabel(status: string) {
 
 const isOpenPasaje = (p: { status: string }) => p.status === "pending" || p.status === "approved";
 const lacksDestination = (p: { status: string }) => p.status === "no_destination";
+
+// Lotes de "Esperando que llegue al destino": uno por fecha de solicitud a Urbano, el más viejo primero;
+// los que no salieron de una solicitud van al final.
+function groupByRequestDay(list: Pasaje[]) {
+  const groups = new Map<string, Pasaje[]>();
+  for (const p of list) {
+    const day = (p.batch?.requestDate ?? p.requestDate ?? "").slice(0, 10);
+    groups.set(day, [...(groups.get(day) ?? []), p]);
+  }
+  return [...groups.entries()]
+    .sort(([a], [b]) => (a || "9999").localeCompare(b || "9999"))
+    .map(([day, items]) => ({ day, items }));
+}
 
 export function PasajesWorkspace({
   restrictedClients,
@@ -474,7 +487,29 @@ export function PasajesWorkspace({
               {awaitingArrival.length === 0 && (
                 <p className="p-4 text-xs font-semibold text-[#5a6a82]">No hay pasajes esperando que lleguen al destino.</p>
               )}
-              {awaitingArrival.map((p) => {
+              {groupByRequestDay(awaitingArrival).map(({ day, items }) => {
+                const mineInBatch = items.filter(canConfirm);
+                const batchSelected = mineInBatch.length > 0 && mineInBatch.every((p) => selectedConfirm.has(p.id));
+                const [y, m, d] = day.split("-");
+                return (
+                <Fragment key={day || "sin-solicitud"}>
+                  <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 bg-[#f4f7fb] px-4 py-2">
+                    <div className="text-[11px] font-black uppercase tracking-wide text-[#334b6b]">
+                      {day ? `Solicitud del ${d}/${m}/${y}` : "Sin solicitud a Urbano"} · {items.length} {items.length === 1 ? "pasaje" : "pasajes"} · {items.reduce((total, p) => total + Number(p.quantity), 0)} u.
+                    </div>
+                    {mineInBatch.length > 0 && (
+                      <Button size="sm" variant="secondary" onClick={() => setSelectedConfirm((current) => {
+                        const next = new Set(current);
+                        for (const p of mineInBatch) {
+                          if (batchSelected) next.delete(p.id); else next.add(p.id);
+                        }
+                        return next;
+                      })}>
+                        {batchSelected ? "Quitar este lote" : `Seleccionar este lote (${mineInBatch.length})`}
+                      </Button>
+                    )}
+                  </div>
+              {items.map((p) => {
                 const requested = Number(p.quantity);
                 const real = Number(realFor(p));
                 return (
@@ -539,6 +574,9 @@ export function PasajesWorkspace({
                       )}
                     </div>
                   </div>
+                );
+              })}
+                </Fragment>
                 );
               })}
             </div>

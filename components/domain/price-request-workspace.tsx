@@ -5,6 +5,7 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
+  Download,
   LoaderCircle,
   Mail,
   Paperclip,
@@ -132,6 +133,7 @@ export function PriceRequestWorkspace() {
   // La lista de proveedores del envío mensual arranca cerrada para no ocupar la página.
   const [suppliersOpen, setSuppliersOpen] = useState(false);
   const [supplierQuery, setSupplierQuery] = useState("");
+  const [onlyNoReply, setOnlyNoReply] = useState(false);
   // Adjuntos de la respuesta de cada proveedor, cuando trae más de uno.
   const [replyAttachments, setReplyAttachments] = useState<Record<string, { name: string; url: string }[]>>({});
   const [openingAttachmentId, setOpeningAttachmentId] = useState<string | null>(null);
@@ -761,11 +763,29 @@ export function PriceRequestWorkspace() {
   const activeSupplierCount = suppliers.filter((config) => config.active).length;
   const repliedSupplierCount = suppliers.filter((config) => config.repliedAt).length;
   const supplierNeedle = supplierQuery.trim().toLowerCase();
-  const visibleSuppliers = supplierNeedle
-    ? suppliers.filter((config) =>
-        [config.supplier, config.contactName, config.email].some((value) => value.toLowerCase().includes(supplierNeedle)),
-      )
-    : suppliers;
+  // Sin respuesta: activos que no contestaron el último pedido.
+  const noReply = (config: SupplierMailConfig) => config.active && !config.repliedAt;
+  const noReplyCount = suppliers.filter(noReply).length;
+  const visibleSuppliers = suppliers.filter((config) =>
+    (!onlyNoReply || noReply(config)) &&
+    (!supplierNeedle || [config.supplier, config.contactName, config.email].some((value) => value.toLowerCase().includes(supplierNeedle))),
+  );
+
+  async function downloadNoReply() {
+    const XLSX = await import("xlsx");
+    const rows = suppliers.filter(noReply).sort((a, b) => a.supplier.localeCompare(b.supplier, "es")).map((config) => ({
+      Proveedor: config.supplier,
+      Contacto: config.contactName,
+      Correo: config.email,
+      "Último envío": formatDate(config.lastSent),
+      Reconsulta: formatDate(config.lastFollowUpAt),
+    }));
+    const sheet = XLSX.utils.json_to_sheet(rows);
+    sheet["!cols"] = [{ wch: 32 }, { wch: 24 }, { wch: 34 }, { wch: 13 }, { wch: 13 }];
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, sheet, "Sin respuesta");
+    XLSX.writeFile(book, `Proveedores sin respuesta ${new Date().toLocaleDateString("es-AR").replaceAll("/", "-")}.xlsx`);
+  }
 
   return (
     <>
@@ -843,6 +863,15 @@ export function PriceRequestWorkspace() {
               placeholder="Buscar proveedor, contacto o correo"
               className="h-8 w-full rounded-lg border border-[#dbe4ef] bg-[#f8fafd] pl-8 pr-3 text-[11px] outline-none focus:border-[#7da4d3]"
             />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-1.5 text-[11px] font-bold text-[#334b6b]">
+              <input type="checkbox" checked={onlyNoReply} onChange={(event) => setOnlyNoReply(event.target.checked)} />
+              Solo sin respuesta ({noReplyCount})
+            </label>
+            <Button size="sm" variant="secondary" onClick={() => void downloadNoReply()} disabled={noReplyCount === 0}>
+              <Download size={13} /> Excel sin respuesta
+            </Button>
           </div>
           <span className="text-[11px] font-semibold text-[#5a6a82]">
             Casilla de salida: <span className="font-mono">SMTP_FROM</span> del servidor (o <span className="font-mono">SMTP_USER</span>).

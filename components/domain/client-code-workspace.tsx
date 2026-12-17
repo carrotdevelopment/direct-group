@@ -618,7 +618,7 @@ export function ClientCodeWorkspace() {
     setSelectedNewRows(new Set());
     setHighlightedDuplicates({ uniqueCodes: new Set(), clientCodes: new Set() });
     setDraftSort(null);
-    resetDraft();
+    // Lo cargado en la grilla se mantiene al cambiar de cliente; se valida contra el nuevo.
   }
 
   function changeAssignmentYear(nextYear: string) {
