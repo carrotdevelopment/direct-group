@@ -10,6 +10,8 @@ export type SupplierPriceFormat = {
   publicPrice: string[];
   // Markup fijo del proveedor en % (65 = 1,65). Sin esto, se calcula con los precios.
   markup?: number;
+  // Listas sin columna de IVA: la alícuota sale de dividir el costo con IVA por el costo sin IVA.
+  vatFrom?: { net: string[]; gross: string[] };
 };
 
 const FORMATS: Record<string, SupplierPriceFormat> = {
@@ -29,6 +31,16 @@ const FORMATS: Record<string, SupplierPriceFormat> = {
     costDg: ["Costo Sin IVA"],
     vatRate: ["IVA"],
     publicPrice: ["PVP"],
+  },
+  // Nota de pedido de GA.MA (hoja HOGAR). El costo DG es el "costo sin IVA x prod", que ya tiene el descuento base y
+  // el bono de cada producto; el PP es el PVP de lista (no el mínimo de publicación). No trae IVA: sale de los costos.
+  ARIMEX: {
+    code: ["Código Corto"],
+    description: ["Descripción"],
+    costDg: ["Costo sin IVA x Prod"],
+    vatRate: [],
+    publicPrice: ["PVP Lista"],
+    vatFrom: { net: ["Costo sin IVA"], gross: ["Costo con IVA"] },
   },
 };
 
@@ -96,6 +108,16 @@ function vat(value: unknown): number | null {
   return round(parsed <= 1 ? parsed * 100 : parsed, 3);
 }
 
+// Alícuota conocida más cercana a costo con IVA / costo sin IVA (139.549 / 115.330 = 21%).
+function vatFromCosts(net: unknown, gross: unknown): number | null {
+  const without = amount(net);
+  const withVat = amount(gross);
+  if (!without || !withVat || without <= 0 || withVat < without) return null;
+  const ratio = (withVat / without - 1) * 100;
+  const closest = KNOWN_VAT_RATES.reduce((best, rate) => (Math.abs(rate - ratio) < Math.abs(best - ratio) ? rate : best));
+  return Math.abs(closest - ratio) <= 0.5 ? closest : null;
+}
+
 // Para leer otras listas (las que lee Claude) con el mismo criterio.
 export const parseAmount = amount;
 export const parseVatRate = vat;
@@ -123,7 +145,10 @@ export function readSupplierPriceList(buffer: Buffer, format: SupplierPriceForma
     costDg: format.costDg.map(compact),
     vatRate: format.vatRate.map(compact),
     publicPrice: format.publicPrice.map(compact),
+    vatNet: (format.vatFrom?.net ?? []).map(compact),
+    vatGross: (format.vatFrom?.gross ?? []).map(compact),
   };
+  const vatFields = format.vatFrom ? (["vatNet", "vatGross"] as const) : (["vatRate"] as const);
   const result: SupplierList = { rows: [], period: null, sheets: [], warnings: [] };
   const incomplete: string[] = [];
   const repeated = new Set<string>();
@@ -135,12 +160,12 @@ export function readSupplierPriceList(buffer: Buffer, format: SupplierPriceForma
     const matrix = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[sheetName], { header: 1, defval: "", raw: true });
     const headerIndex = matrix.findIndex((row) => {
       const headers = row.map(compact);
-      return (["code", "costDg", "vatRate", "publicPrice"] as const).every((field) => aliases[field].some((name) => headers.includes(name)));
+      return (["code", "costDg", "publicPrice", ...vatFields] as const).every((field) => aliases[field].some((name) => headers.includes(name)));
     });
     if (headerIndex === -1) return;
     const headers = matrix[headerIndex].map(compact);
     const column = (field: keyof typeof aliases) => headers.findIndex((header) => aliases[field].includes(header));
-    const at = { code: column("code"), description: column("description"), costDg: column("costDg"), vatRate: column("vatRate"), publicPrice: column("publicPrice") };
+    const at = { code: column("code"), description: column("description"), costDg: column("costDg"), vatRate: column("vatRate"), publicPrice: column("publicPrice"), vatNet: column("vatNet"), vatGross: column("vatGross") };
     result.sheets.push(sheetName);
     result.period ??= periodIn(matrix.slice(0, headerIndex + 1));
 
@@ -149,7 +174,7 @@ export function readSupplierPriceList(buffer: Buffer, format: SupplierPriceForma
       if (!sourceCode) continue;
       const costDg = amount(row[at.costDg]);
       const publicPrice = amount(row[at.publicPrice]);
-      const vatRate = vat(row[at.vatRate]);
+      const vatRate = format.vatFrom ? vatFromCosts(row[at.vatNet], row[at.vatGross]) : vat(row[at.vatRate]);
       // Títulos de sección y pie de página: no traen ningún valor.
       if (costDg === null && publicPrice === null && vatRate === null) continue;
       if (costDg === null || costDg <= 0 || publicPrice === null || publicPrice <= 0 || vatRate === null) {

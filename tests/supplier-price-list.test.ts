@@ -56,6 +56,30 @@ describe("lista de precios de Rayovac", () => {
   });
 });
 
+describe("nota de pedido de GA.MA (ARIMEX)", () => {
+  const gama = supplierPriceFormat("Arimex")!;
+  const head = ["CÓDIGO DE BARRAS", "CODIGO TOTVS", "CLAVE GENERICA", "DESCRIPCIÓN", "CÓDIGO CORTO", "CARACTERISTICAS", "UXB", "COSTO SIN IVA", "COSTO CON IVA", "PVP LISTA", "PVP - MÍNIMO PUBLICACION", "STOCK GENERAL", "PEDIDO", "DTO", "BONO ", "Columna1", "COSTO SIN IVA X PROD"];
+  const item = (code: string, name: string, net: number, gross: number, pvp: number, min: number, cost: number) =>
+    ["8023277149502", "BECHS", "I CP14", name, code, "Placas", 6, net, gross, pvp, min, "DISPONIBLE", "", 0.25, "", net * 0.75, cost];
+
+  it("toma el código corto, el costo sin IVA x prod, el PVP de lista y saca el IVA de los costos", () => {
+    const list = readSupplierPriceList(workbook([
+      ["NOTA DE PEDIDO GA.MA 2026"],
+      ["**productos con iva 10,5%"],
+      head,
+      ["", "", "PLANCHAS", "PLANCHAS"],
+      item("CP14DPG", "PLA GA.MA CP14 LED DUAL PLATE GOLD ARG", 115329.89952, 139549.1784192, 167459.01410304, 90427.87, 51898.454784),
+      item("GM56613", "CORTADORA GA.MA", 50000, 55250, 80000, 80000, 37500),
+      item("", "PLA GLAM DIGITAL ARG", 94569.93, 114429.61, 137315.53, 137315.53, 70927.44),
+    ]), gama);
+    expect(list.rows).toEqual([
+      { sourceCode: "CP14DPG", description: "PLA GA.MA CP14 LED DUAL PLATE GOLD ARG", costDg: 51898.45, vatRate: 21, publicPrice: 167459.01 },
+      { sourceCode: "GM56613", description: "CORTADORA GA.MA", costDg: 37500, vatRate: 10.5, publicPrice: 80000 },
+    ]);
+    expect(list.warnings).toEqual([]);
+  });
+});
+
 describe("cruce de códigos", () => {
   const product = (code: string, supplierCode = "") => ({ code, supplierCode });
 
