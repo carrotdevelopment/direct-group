@@ -473,6 +473,7 @@ export async function readStockOperationRowsFromPostgres(client = "Santander") {
         deletedAt: null,
       },
       _sum: { quantity: true },
+      _min: { date: true },
     }),
   ]);
 
@@ -509,6 +510,8 @@ export async function readStockOperationRowsFromPostgres(client = "Santander") {
     SKU: text(row.clientCode),
     Operación: text(row.operation),
     Cantidad: number(row._sum.quantity),
+    // Primer movimiento de esa operación (para la vigencia: un canje puede ser anterior a la entrega).
+    "Primera fecha": row._min.date ? row._min.date.toISOString().slice(0, 10) : "",
   }));
   return { incomes, egresses };
 }

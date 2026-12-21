@@ -357,7 +357,18 @@ export async function GET(request: Request) {
     const theoreticalStock = totalOrder - egress;
     const realStock = physicalIncome - egress;
     const pendingDeliveries = theoreticalStock - realStock;
-    const validity = daysBetween(firstIncome, today);
+    // La vigencia arranca en la primera entrega, o en el primer canje si fue antes: un pasaje se confirma
+    // cuando llega, pero el cliente puede canjear desde antes, y contar esos canjes en pocos días inflaba
+    // los canjes por día (y la compra necesaria).
+    const firstCanje = matchingEgresses
+      .filter((row) => operation(pick(row, ["Operación", "OperaciÃ³n"])) === "CANJE")
+      .map((row) => /^(\d{4})-(\d{2})-(\d{2})$/.exec(text(pick(row, ["Primera fecha"]))))
+      .filter((match): match is RegExpExecArray => Boolean(match))
+      .map((match) => new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])))
+      .sort((left, right) => left.getTime() - right.getTime())[0] ?? null;
+    // Sin ninguna entrega la vigencia sigue en 0, como antes.
+    const validityStart = firstIncome && firstCanje && firstCanje < firstIncome ? firstCanje : firstIncome;
+    const validity = daysBetween(validityStart, today);
     const transactionsPerDay =
       validity === 0 ? 0 : totalTransactions / validity;
     const stockDays =
