@@ -37,6 +37,7 @@ type TangoIncomeRow = {
   status: "complete" | "pending" | "without-order-date";
   pendingTangoEntry: boolean;
   manualEntry: boolean;
+  tangoPendingOrder?: boolean;
 };
 
 const manualOperations = ["DEVOLUCION", "PASAJE", "AJUSTE NO VALORIZADO", "AJUSTE VALORIZADO"] as const;
@@ -872,6 +873,14 @@ export function IncomeWorkspace() {
                     >
                       {statusLabel(row.status)}
                     </span>
+                    {row.tangoPendingOrder ? (
+                      <span
+                        title="OC cargada en Tango que todavía no se recibió. Pasa a ingreso cuando se reciba en Tango."
+                        className="inline-flex whitespace-nowrap rounded-full bg-[#eef3fb] px-2 py-0.5 text-[11px] font-bold text-[#3d5a86] ring-1 ring-[#d1ddef]"
+                      >
+                        OC sin recibir
+                      </span>
+                    ) : null}
                     {row.manualEntry ? (
                       <button
                         type="button"

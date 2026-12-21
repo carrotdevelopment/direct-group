@@ -323,6 +323,8 @@ export type TangoIncomeRow = {
   status: "complete" | "pending" | "without-order-date";
   pendingTangoEntry: boolean;
   manualEntry: boolean;
+  // OC de Tango que todavía no se recibió (no es un ingreso: es lo que falta entrar).
+  tangoPendingOrder?: boolean;
 };
 
 export type TangoIncomeSummary = {

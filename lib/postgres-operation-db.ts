@@ -127,11 +127,9 @@ function ocNumber(expression: string) {
 // - si ya está cargada en Ingresos a mano o desde las planillas, no se suma (esa compra ya cuenta ahí);
 // - a lo pedido se le resta lo que ya entró desde Tango, por si la recepción no quedó vinculada a la OC y
 //   Tango la sigue mostrando pendiente.
-export async function readPendingPurchaseOrdersFromPostgres(client: string) {
-  const rows = await excelPostgres.$queryRaw<{ codigo_cliente: string; pendiente: number }[]>`
-    WITH ${Prisma.raw(CLIENT_RESOLUTION_CTE)},
+const PENDING_OC_CTES = `
     oc_ing AS (
-      SELECT ${Prisma.raw(norm(platformCode("codigo_cliente")))} AS k, ${Prisma.raw(ocNumber("orden_de_compra"))} AS n,
+      SELECT ${norm(platformCode("codigo_cliente"))} AS k, ${ocNumber("orden_de_compra")} AS n,
         bool_or(external_key IS NULL) AS cargada,
         coalesce(sum(cantidad) FILTER (WHERE external_key IS NOT NULL), 0) AS recibido_tango
       FROM tango_ingresos
@@ -140,11 +138,15 @@ export async function readPendingPurchaseOrdersFromPostgres(client: string) {
     ),
     p AS (
       SELECT t.*, greatest(0, least(t.cantidad_pendiente, t.cantidad_pedida - coalesce(oc_ing.recibido_tango, 0))) AS pendiente
-      FROM (SELECT *, ${Prisma.raw(norm(platformCode("codigo_cliente")))} AS k, ${Prisma.raw(ocNumber("orden_de_compra"))} AS n
+      FROM (SELECT *, ${norm(platformCode("codigo_cliente"))} AS k, ${ocNumber("orden_de_compra")} AS n
         FROM tango_oc_pendientes) t
       LEFT JOIN oc_ing ON oc_ing.k = t.k AND oc_ing.n = t.n AND t.n <> ''
       WHERE oc_ing.cargada IS NOT TRUE
-    )
+    )`;
+
+export async function readPendingPurchaseOrdersFromPostgres(client: string) {
+  const rows = await excelPostgres.$queryRaw<{ codigo_cliente: string; pendiente: number }[]>`
+    WITH ${Prisma.raw(CLIENT_RESOLUTION_CTE)},${Prisma.raw(PENDING_OC_CTES)}
     SELECT min(${Prisma.raw(platformCode("t.codigo_cliente"))}) AS codigo_cliente, sum(t.pendiente)::float8 AS pendiente
     FROM p t${Prisma.raw(CLIENT_JOINS)}
     WHERE ${Prisma.raw(norm(RESOLVED_CLIENT))} = ${normalizeSearch(client)}
@@ -181,6 +183,7 @@ type IncomeDbRow = {
   comentarios: string;
   pending_tango_entry: boolean;
   created_by: string | null;
+  oc_pendiente: boolean;
 };
 
 type IncomeAggregate = {
@@ -203,13 +206,38 @@ function aggregateToSummary(row: IncomeAggregate | undefined): TangoIncomeViewSu
   };
 }
 
+// Para la pantalla de Ingresos: los ingresos más las OC de Tango que todavía no se recibieron (lo pendiente de
+// cada renglón, con la misma cuenta que suma Stock). No tienen fecha de entrega: se filtran por la de pedido.
+const INCOME_VIEW_CTE = Prisma.raw(`${CLIENT_RESOLUTION_CTE},
+  r0 AS (
+    SELECT t.id, btrim(coalesce(t.operacion, '')) AS operacion, t.fecha_pedido, btrim(coalesce(t.orden_de_compra, '')) AS orden_de_compra,
+      ${platformCode("t.codigo_cliente")} AS codigo_cliente, coalesce(t.cantidad, 0) AS cantidad,
+      btrim(coalesce(t.origen_del_pasaje, '')) AS origen, t.fecha_entrega, coalesce(t.entregado, 0) AS entregado,
+      btrim(coalesce(t.comentarios, '')) AS comentarios, t.pending_tango_entry, t.created_by, t.updated_at,
+      ${RESOLVED_INCOME_CLIENT} AS cliente_res,
+      coalesce(act.codigo_unico, '') AS codigo_unico,
+      greatest(0, coalesce(t.cantidad, 0) - coalesce(t.entregado, 0)) AS pendiente,
+      false AS oc_pendiente
+    FROM (SELECT *, ${norm(platformCode("codigo_cliente"))} AS k FROM tango_ingresos) t${INCOME_CLIENT_JOINS}
+  ),${PENDING_OC_CTES},
+  r AS (
+    SELECT * FROM r0
+    UNION ALL
+    SELECT -coalesce(nullif(regexp_replace(t.source_id::text, '[^0-9]', '', 'g'), '')::bigint, 0) AS id, 'COMPRA', t.fecha_pedido,
+      btrim(coalesce(t.orden_de_compra, '')), ${platformCode("t.codigo_cliente")}, t.pendiente, '', NULL::date, 0,
+      'OC de Tango sin recibir', false, NULL, t.updated_at, ${RESOLVED_CLIENT}, coalesce(act.codigo_unico, ''), t.pendiente, true
+    FROM p t${CLIENT_JOINS}
+    WHERE t.pendiente > 0
+  )
+`);
+
 function incomeConditions(options: TangoIncomeFilters) {
   const conditions: Prisma.Sql[] = [];
   const clients = (options.clients ?? []).map(normalizeSearch);
   if (clients.length) conditions.push(Prisma.sql`${Prisma.raw(norm("cliente_res"))} = ANY(${clients}::text[])`);
   if (options.operation) conditions.push(Prisma.sql`operacion = ${options.operation}`);
-  if (options.years?.length) conditions.push(Prisma.sql`extract(year FROM fecha_entrega)::int = ANY(${options.years}::int[])`);
-  if (options.months?.length) conditions.push(Prisma.sql`extract(month FROM fecha_entrega)::int = ANY(${options.months}::int[])`);
+  if (options.years?.length) conditions.push(Prisma.sql`extract(year FROM coalesce(fecha_entrega, CASE WHEN oc_pendiente THEN fecha_pedido END))::int = ANY(${options.years}::int[])`);
+  if (options.months?.length) conditions.push(Prisma.sql`extract(month FROM coalesce(fecha_entrega, CASE WHEN oc_pendiente THEN fecha_pedido END))::int = ANY(${options.months}::int[])`);
   if (options.status === "pending") conditions.push(Prisma.sql`pendiente > 0`);
   if (options.status === "complete") conditions.push(Prisma.sql`pendiente <= 0`);
   if (options.status === "without-order-date") conditions.push(Prisma.sql`(pendiente <= 0 AND fecha_pedido IS NULL)`);
@@ -281,7 +309,7 @@ export async function readTangoIncomeViewFromPostgres(options: TangoIncomeFilter
   // 15-60 s; filtrando aparte usa hash joins y tarda decenas de milisegundos.
   const [rows, groups] = await Promise.all([
     excelPostgres.$queryRaw<(IncomeDbRow & IncomeWindowTotals)[]>(Prisma.sql`
-      WITH ${RESOLVED_INCOME_CTE},
+      WITH ${INCOME_VIEW_CTE},
       f AS MATERIALIZED (SELECT * FROM r ${where}),
       -- Descripción de cada código único (un producto por código: el activo primero). Se cruza con un hash
       -- join: buscarla fila por fila tardaba segundos porque no hay índice por lower(codigo_unico).
@@ -295,13 +323,13 @@ export async function readTangoIncomeViewFromPostgres(options: TangoIncomeFilter
         orden_de_compra, codigo_cliente, codigo_unico, prod.producto AS descripcion,
         cantidad::float8 AS cantidad, origen,
         to_char(fecha_entrega, 'DD/MM/YYYY') AS entrega_display, entregado::float8 AS entregado,
-        pendiente::float8 AS pendiente, comentarios, pending_tango_entry, created_by,
+        pendiente::float8 AS pendiente, comentarios, pending_tango_entry, created_by, oc_pendiente,
         (count(*) OVER ())::int AS t_total, (sum(cantidad) OVER ())::float8 AS t_cantidad,
         (sum(entregado) OVER ())::float8 AS t_entregado, (sum(pendiente) OVER ())::float8 AS t_pendiente,
         (count(*) FILTER (WHERE pendiente > 0) OVER ())::int AS t_filas_pendientes,
         (count(*) FILTER (WHERE codigo_unico = '') OVER ())::int AS t_sin_unico
       FROM f LEFT JOIN prod ON prod.k = lower(f.codigo_unico)
-      ORDER BY fecha_entrega DESC NULLS LAST, fecha_pedido DESC NULLS LAST, f.id DESC
+      ORDER BY oc_pendiente DESC, fecha_entrega DESC NULLS LAST, fecha_pedido DESC NULLS LAST, f.id DESC
       LIMIT ${limit}`),
     readIncomeGroups(),
   ]).then(([incomeRows, allGroups]) => [incomeRows, filterByClientScope(scope, allGroups, (group) => group.cliente_res)] as const);
@@ -367,6 +395,7 @@ export async function readTangoIncomeViewFromPostgres(options: TangoIncomeFilter
       pendingTangoEntry: row.pending_tango_entry,
       // Lo migrado de las planillas no se cargó a mano en la web: no lleva el cartel "Falta cargar en Tango".
       manualEntry: Boolean(row.created_by) && !row.created_by?.startsWith("migracion-excel-"),
+      tangoPendingOrder: row.oc_pendiente,
     };
   });
 
