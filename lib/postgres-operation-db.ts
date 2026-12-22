@@ -70,13 +70,22 @@ function platformCode(expression: string) {
 }
 
 // Resuelve el cliente real de cada ingreso en la base con esa prioridad: Códigos
-// Cliente activos, referencia histórica, "Sin asignar".
+// Cliente activos, referencia histórica, Códigos Cliente desactivados, "Sin asignar". Sin los desactivados, al
+// desactivar un código sus ingresos cargados a mano o de Tango dejaban de ser del cliente y el código perdía
+// ese stock (y desaparecía de "No vigentes con stock").
 const CLIENT_RESOLUTION_CTE = `
   act AS (
     SELECT DISTINCT ON (${norm("codigo_cliente")})
       ${norm("codigo_cliente")} AS k, btrim(coalesce(cliente, '')) AS cliente, btrim(coalesce(codigo_unico, '')) AS codigo_unico
     FROM base_codigo_cliente
     WHERE activo = true
+    ORDER BY ${norm("codigo_cliente")}, anio_asignacion DESC, mes_asignacion DESC, id DESC
+  ),
+  inact AS (
+    SELECT DISTINCT ON (${norm("codigo_cliente")})
+      ${norm("codigo_cliente")} AS k, btrim(coalesce(cliente, '')) AS cliente
+    FROM base_codigo_cliente
+    WHERE activo IS NOT TRUE AND anulado IS NULL
     ORDER BY ${norm("codigo_cliente")}, anio_asignacion DESC, mes_asignacion DESC, id DESC
   ),
   hist AS (
@@ -90,11 +99,12 @@ const CLIENT_RESOLUTION_CTE = `
     FROM base_clientes
     ORDER BY lower(btrim(nombre)), id
   )`;
-const RESOLVED_CLIENT = `coalesce(canon.nombre, nullif(act.cliente, ''), nullif(hist.client, ''), 'Sin asignar')`;
+const RESOLVED_CLIENT = `coalesce(canon.nombre, nullif(act.cliente, ''), nullif(hist.client, ''), nullif(inact.cliente, ''), 'Sin asignar')`;
 const CLIENT_JOINS = `
     LEFT JOIN hist ON hist.k = t.k
     LEFT JOIN act ON act.k = t.k
-    LEFT JOIN canon ON canon.k = lower(btrim(coalesce(nullif(act.cliente, ''), nullif(hist.client, ''), 'Sin asignar')))`;
+    LEFT JOIN inact ON inact.k = t.k
+    LEFT JOIN canon ON canon.k = lower(btrim(coalesce(nullif(act.cliente, ''), nullif(hist.client, ''), nullif(inact.cliente, ''), 'Sin asignar')))`;
 // En un ingreso, el cliente de la fila manda solo si vino de las planillas (traen el cliente en cada fila y
 // Importados y Producteca comparten códigos); los códigos CREDI#### son siempre de Credicoop.
 const RESOLVED_INCOME_CLIENT = `coalesce(own.nombre, ${RESOLVED_CLIENT})`;
