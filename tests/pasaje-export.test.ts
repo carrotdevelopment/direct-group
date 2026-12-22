@@ -29,6 +29,11 @@ describe("Excel de pasajes para Urbano", () => {
     expect(certificate("2026-03-05", "Banco Nación", 1)).toBe("PAS0503BANCONACION1");
   });
 
+  it("el ID de Importados va abreviado y no choca con los largos ya asignados", () => {
+    expect(certificate("2026-12-22", "Importados", 10)).toBe("PAS2212IMP10");
+    expect(nextCertificateNumber("PAS2212IMP", ["PAS2212IMPORTADOS1", "PAS2212IMPORTADOS10"])).toBe(1);
+  });
+
   it("el formato con ID sale como la planilla de Credicoop", () => {
     const credicoop = { ...pasaje, fromShipper: "1247", fromClient: "Credicoop", fromClientCode: "4158", fromDescription: "Licuadora 600W", quantity: 1 };
     const sheet = urbanoIdSheet([credicoop], "2026-11-10");

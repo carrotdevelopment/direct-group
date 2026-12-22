@@ -26,8 +26,10 @@ function plainClient(client: string) {
   return client.normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
 
-// Abreviaturas que usa Urbano en el N° de certificado cuando no es el nombre entero.
-const CERTIFICATE_ABBREVIATIONS: Record<string, string> = { CREDICOOP: "CREDI", MASSALIN: "MASS", PRODUCTECA: "PR", SYNGENTA: "SYN" };
+// Abreviaturas que usa Urbano en el N° de certificado cuando no es el nombre entero. Importados va corto
+// porque con el nombre entero (PAS2212IMPORTADOS1, 18 caracteres) Urbano repitió los 10 pedidos de la
+// planilla en cada ID: se supone que corta el ID. Los demás clientes llegan a 14.
+const CERTIFICATE_ABBREVIATIONS: Record<string, string> = { CREDICOOP: "CREDI", IMPORTADOS: "IMP", MASSALIN: "MASS", PRODUCTECA: "PR", SYNGENTA: "SYN" };
 
 // Cliente en el N° de certificado: la abreviatura de Urbano o el nombre en mayúsculas (AMEX, CREDI, PAMPA).
 export function certificateClient(client: string) {
