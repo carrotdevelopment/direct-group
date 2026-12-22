@@ -29,9 +29,13 @@ describe("Excel de pasajes para Urbano", () => {
     expect(certificate("2026-03-05", "Banco Nación", 1)).toBe("PAS0503BANCONACION1");
   });
 
-  it("el ID de Importados va abreviado y no choca con los largos ya asignados", () => {
-    expect(certificate("2026-12-22", "Importados", 10)).toBe("PAS2212IMP10");
-    expect(nextCertificateNumber("PAS2212IMP", ["PAS2212IMPORTADOS1", "PAS2212IMPORTADOS10"])).toBe(1);
+  it("Importados usa el ID y la numeración de Credicoop, con el código en mayúsculas", () => {
+    expect(certificateBase("2026-12-22", "Importados")).toBe(certificateBase("2026-12-22", "Credicoop"));
+    const importado = { ...pasaje, fromShipper: "1247", fromClient: "Importados", fromClientCode: "imp-5010", fromDescription: "Escalera doméstica WV-03", quantity: 2 };
+    expect(urbanoTemplateSheet(urbanoTemplate("1247")!, [importado], "2026-12-22")[1]).toEqual([
+      "PAS2212CREDI1", "PASAJE DE STOCK", "ASCASUBI 3381", 9996, "CABA", "BARRACAS", "IMP-5010", 2, "", excelSerial("2026-12-22"),
+      "Escalera doméstica WV-03", "E", "", "",
+    ]);
   });
 
   it("el formato con ID sale como la planilla de Credicoop", () => {

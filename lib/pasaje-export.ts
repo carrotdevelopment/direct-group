@@ -26,10 +26,10 @@ function plainClient(client: string) {
   return client.normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
 
-// Abreviaturas que usa Urbano en el N° de certificado cuando no es el nombre entero. Importados va corto
-// porque con el nombre entero (PAS2212IMPORTADOS1, 18 caracteres) Urbano repitió los 10 pedidos de la
-// planilla en cada ID: se supone que corta el ID. Los demás clientes llegan a 14.
-const CERTIFICATE_ABBREVIATIONS: Record<string, string> = { CREDICOOP: "CREDI", IMPORTADOS: "IMP", MASSALIN: "MASS", PRODUCTECA: "PR", SYNGENTA: "SYN" };
+// Abreviaturas que usa Urbano en el N° de certificado cuando no es el nombre entero. Importados usa
+// el de Credicoop, con la misma numeración: comparten el shipper 1247 y así lo carga Liz. Con el nombre
+// entero (PAS2212IMPORTADOS1) Urbano repitió los 10 pedidos de la planilla en cada ID.
+const CERTIFICATE_ABBREVIATIONS: Record<string, string> = { CREDICOOP: "CREDI", IMPORTADOS: "CREDI", MASSALIN: "MASS", PRODUCTECA: "PR", SYNGENTA: "SYN" };
 
 // Cliente en el N° de certificado: la abreviatura de Urbano o el nombre en mayúsculas (AMEX, CREDI, PAMPA).
 export function certificateClient(client: string) {
@@ -176,7 +176,7 @@ export const URBANO_TEMPLATES: Record<string, UrbanoTemplate> = {
   "1247": {
     sheetName: "Hoja1", header: URBANO_ID_HEADER, dateColumns: { 9: "d-mmm" },
     row: ({ cert, p, date }) => [
-      cert, "PASAJE DE STOCK", "ASCASUBI 3381", 9996, "CABA", "BARRACAS", codeCell(p.fromClientCode), p.quantity, "", date, p.fromDescription, "E", "", "",
+      cert, "PASAJE DE STOCK", "ASCASUBI 3381", 9996, "CABA", "BARRACAS", codeCell(p.fromClientCode.toUpperCase()), p.quantity, "", date, p.fromDescription, "E", "", "",
     ],
   },
   // Massalin
